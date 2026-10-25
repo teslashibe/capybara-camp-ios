@@ -30,11 +30,11 @@ struct CampConnectionView: View {
                 Spacer()
                 if cloud.busy || working { ProgressView().controlSize(.small) }
                 Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }
-                    .buttonStyle(.plain).help("Close").accessibilityLabel("Close Camp settings")
+                    .buttonStyle(.plain).help("Close").accessibilityLabel("Close Camp settings").keyboardShortcut(.cancelAction)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    if cloud.signedIn { connected } else { CampSignInForm(cloud: cloud) }
+                    if cloud.signedIn { connected } else { CampSignInForm(cloud: cloud, primary: true) }
                     if !cloud.error.isEmpty {
                         Label(cloud.error, systemImage: "exclamationmark.circle")
                             .font(.system(size: 12)).foregroundStyle(Color.orange).textSelection(.enabled)
@@ -108,6 +108,9 @@ struct CampConnectionView: View {
 // grants access to provider accounts or publishes any local sessions.
 struct CampSignInForm: View {
     @ObservedObject var cloud: CampConnection
+    // Return sends the code or signs in where this form is the sheet's main
+    // task. Embedded elsewhere, the host keeps its own default button.
+    var primary = false
     @State private var resent = false
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -128,11 +131,11 @@ struct CampSignInForm: View {
                     Button("Resend code") { Task { await cloud.sendCode(); resent = cloud.codeRequested && cloud.error.isEmpty } }.disabled(cloud.busy)
                     Spacer()
                     Button("Sign in") { Task { await cloud.verifyCode() } }
-                        .buttonStyle(.borderedProminent).tint(campGreen).disabled(cloud.busy || cloud.code.isEmpty)
+                        .buttonStyle(.borderedProminent).tint(campGreen).keyboardShortcut(primary ? KeyboardShortcut.defaultAction : nil).disabled(cloud.busy || cloud.code.isEmpty)
                 }
             } else {
                 Button("Send sign-in code") { Task { await cloud.sendCode() } }
-                    .buttonStyle(.borderedProminent).tint(campGreen).disabled(cloud.busy || cloud.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(.borderedProminent).tint(campGreen).keyboardShortcut(primary ? KeyboardShortcut.defaultAction : nil).disabled(cloud.busy || cloud.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.textFieldStyle(.roundedBorder)
     }

@@ -23,6 +23,7 @@ struct CampShareView: View {
                 Text("Share with Camp").font(.title2)
                 Spacer()
                 Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }.buttonStyle(.plain).help("Close")
+                    .accessibilityLabel("Close share settings").keyboardShortcut(.cancelAction)
             }
             Text(session.title).font(.system(size: 14, weight: .medium)).lineLimit(3)
             Text("Members of this Camp can read the shared transcript. Your \(providerProfile ? "API key" : "provider login") and local folder stay on this Mac.").font(.system(size: 12)).foregroundStyle(campMuted)
@@ -45,7 +46,7 @@ struct CampShareView: View {
                 if existing?.shared == true { Button("Stop sharing", role: .destructive) { save(shared: false) }.disabled(working) }
                 Spacer()
                 Button(existing?.shared == true ? "Save changes" : "Share session") { save(shared: true) }
-                    .buttonStyle(.borderedProminent).tint(campGreen).disabled(working || project.isEmpty || !cloud.signedIn)
+                    .buttonStyle(.borderedProminent).tint(campGreen).keyboardShortcut(.defaultAction).disabled(working || project.isEmpty || !cloud.signedIn)
             }
         }.padding(26).frame(width: 520).background(campCream)
             .onAppear { project = existing?.projectId ?? cloud.projects.first?.id ?? ""; allowRequests = !providerProfile && existing?.allowRequests == true }

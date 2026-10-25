@@ -121,9 +121,9 @@ struct PlanningDestinationView: View {
                 .font(.system(size: 12)).foregroundStyle(campMuted)
             if !error.isEmpty { Label(error, systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(.orange) }
             HStack {
-                Button("Cancel") { dismiss() }.disabled(applying)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(applying)
                 Spacer()
-                Button("Use selection") { applyTask = Task { await apply() } }.buttonStyle(.borderedProminent)
+                Button("Use selection") { applyTask = Task { await apply() } }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(!validScope || selected == nil || loading || applying || planning.pending(request.draftID))
             }
         }.padding(24).frame(width: 520).background(campCream).foregroundStyle(campInk).tint(campGreen).disabled(applying)

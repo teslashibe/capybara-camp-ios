@@ -69,7 +69,7 @@ struct CampProjectsView: View {
     var pending:[CloudOutboxItem] { cloud.pending.filter { $0.path.contains("/projects") || $0.path.hasSuffix("/project") } }
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
-            HStack { Text("Projects").font(.title2);Spacer();Button { dismiss() } label: { Image(systemName:"xmark").frame(width:28,height:28) }.buttonStyle(.plain).accessibilityLabel("Close projects") }
+            HStack { Text("Projects").font(.title2);Spacer();Button { dismiss() } label: { Image(systemName:"xmark").frame(width:28,height:28) }.buttonStyle(.plain).help("Close").accessibilityLabel("Close projects").keyboardShortcut(.cancelAction) }
             Text("Group client work across repositories, plans and sessions").font(.system(size:12)).foregroundStyle(campMuted)
             CampSegmentedControl(options: [(false, "On this Mac"), (true, "Shared Camp")], selection: $shared).frame(width: 260).disabled(cloud.scope==nil)
                 .onChange(of:shared) { _,_ in reset() }

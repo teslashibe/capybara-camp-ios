@@ -231,7 +231,7 @@ struct CampOnboardingView: View {
                     Label(cloud.email, systemImage: "person.crop.circle").font(.system(size: 13, weight: .medium))
                     Text(cloud.status).font(.system(size: 12)).foregroundStyle(campMuted)
                     CampMembershipForm(cloud: cloud)
-                } else { CampSignInForm(cloud: cloud) }
+                } else { CampSignInForm(cloud: cloud, primary: true) }
                 if !cloud.error.isEmpty { Label(cloud.error, systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(.orange).textSelection(.enabled) }
             } else {
                 Text("Keep working locally, or connect to your team's Camp server to collaborate. You can add this later from Connect a Camp.").font(.system(size: 13)).foregroundStyle(campMuted)
