@@ -11,6 +11,13 @@ import Foundation
         preferences.projectID = UUID().uuidString
         preferences.cloudAccounts = ["Codex": UUID().uuidString, "Claude": UUID().uuidString]
         precondition(preferences.valid && preferences.configured)
+        precondition(preferences.cloudChoiceHint == nil && ExecutionPreferences().cloudChoiceHint == nil, "A saveable or Local choice needs no hint")
+        var incomplete = ExecutionPreferences(); incomplete.location = "Cloud"
+        precondition(!incomplete.configured && incomplete.cloudChoiceHint == "Choose a project and at least one account", "Disabled Cloud save must say why")
+        incomplete.projectID = preferences.projectID
+        precondition(!incomplete.configured && incomplete.cloudChoiceHint == "Choose at least one account")
+        incomplete.projectID = ""; incomplete.cloudAccounts = ["Claude": UUID().uuidString]
+        precondition(!incomplete.configured && incomplete.cloudChoiceHint == "Choose a project")
         precondition(defaults.save(preferences, for: scope))
         let restored = ExecutionDefaults(directory: root)
         precondition(restored.value(for: scope) == preferences && restored.readable)
