@@ -417,7 +417,7 @@ struct PlanningWorkspace: View {
         VStack(alignment: .leading, spacing: 10) {
             if !planning.error.isEmpty { Text(planning.error).font(.system(size: 11)).foregroundStyle(.orange) }
             if plan.current.state == "needs_review" {
-                Text("An earlier provider turn may have completed. Review its history before starting over; a new revision uses allowance again.").font(.system(size: 11)).foregroundStyle(campMuted)
+                Text("An earlier provider turn may have completed. Review its history before you start a new revision, which uses allowance again.").font(.system(size: 11)).foregroundStyle(campMuted)
                 Toggle("I have reviewed the unconfirmed turn", isOn: $reviewedUnknown).toggleStyle(.checkbox).font(.system(size: 11))
             }
             HStack {
@@ -440,6 +440,11 @@ struct PlanningWorkspace: View {
                 }
                 if plan.current.state == "running" { Button("Pause") { planning.pause(id) } }
                 if plan.current.stopsWork { Button("Cancel planning", role: .destructive) { confirming = .cancel } }
+                if ["needs_review", "failed", "cancelled"].contains(plan.current.state) {
+                    if section != "History" { Button("Review history") { section = "History" } }
+                    Button("Start new revision", action: restart).buttonStyle(.borderedProminent).tint(campGreen)
+                        .disabled(plan.current.state == "needs_review" && !reviewedUnknown)
+                }
             }
             Text("CLI token totals are reported when available; the turn limit is not a hard token or cost ceiling").font(.system(size: 10)).foregroundStyle(campMuted)
         }.padding(22)

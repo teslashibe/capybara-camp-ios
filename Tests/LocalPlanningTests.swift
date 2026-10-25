@@ -94,6 +94,15 @@ import Foundation
         precondition(engine.ticket(restartID)?.versions[0].state == "cancelled")
         precondition(engine.ticket(restartID)?.versions[1].completedCount == 5)
 
+        // A cancelled plan's footer offers a new revision that keeps the brief.
+        let cancelledID = engine.create(planners: planners)!
+        engine.edit(cancelledID) { $0.brief = "Cancelled brief" }
+        engine.cancel(cancelledID)
+        precondition(engine.ticket(cancelledID)?.current.state == "cancelled" && engine.ticket(cancelledID)?.current.stopsWork == false)
+        engine.restart(cancelledID)
+        precondition(engine.ticket(cancelledID)?.current.number == 2 && engine.ticket(cancelledID)?.current.editable == true)
+        precondition(engine.ticket(cancelledID)?.current.brief == "Cancelled brief" && engine.ticket(cancelledID)?.current.budgetPolicy == "calls")
+
         // A started process that closes without a terminal event is not retried.
         let unknown = configured(root.appendingPathComponent("unknown"), scenario: "started-only", trace: trace)
         let uncertainID = unknown.create(planners: planners)!
