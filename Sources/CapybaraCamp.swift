@@ -343,6 +343,8 @@ final class TranscriptWatch {
     @Published var sourceError = ""
     @Published var projectSheet = false
     @Published var permissionSheet: CampSession?
+    // Settings the next Permissions sheet starts from, set by "Allow edits".
+    var permissionPreset: PermissionSettings?
     @Published var newSessionSheet: NewSessionDraft?
     @Published var newSessionStarting: String?
     @Published var newSessionError = ""
@@ -1879,16 +1881,19 @@ struct ChatView: View {
                         if let remote = store.cloudSessions[s.id] {
                             CloudControlQueueView(cloud:store.cloud,sessionID:remote.id) { text in store.restoreControlDraft(text,for:s.id) }
                         }
+                        if store.chatOnly(s) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "lock").foregroundStyle(campGreen).accessibilityHidden(true)
+                                Text("Chat only · \(s.displayProvider) can't edit files or run commands in this session").font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                Button("Allow edits…") { store.openPermissions(s, allowingEdits: true) }.controlSize(.small)
+                                    .help("Open Permissions with workspace access and approvals when needed")
+                            }.padding(.horizontal, 10).padding(.vertical, 6).background(campGreen.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
                         TextEditor(text: $store.draft).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 64, maxHeight: 84).padding(8).background(.white).clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(campInk.opacity(0.13)))
                         HStack(spacing: 10) {
-                            let chatOnly = !store.chatRunning(s) && !s.isCloud && store.activityFor(s) == nil && !s.isPlan && store.sessionPermissions.grants[s.id] == nil
-                            HStack(spacing: 0) {
-                                Text(store.chatRunning(s) ? "Steer now or queue for after this turn" : s.isCloud ? (store.executionSession(s)?.executionLocation == "cloud" ? "Saved to Camp · Runs in Cloud with the selected account" : "Saved to Camp · Runs on the session owner's Mac after approval") : store.activityFor(s) != nil ? "Open in \(s.provider) · Camp queue waits until it is closed" : chatOnly ? "\(store.credentialSummary(s)) · " : "\(store.credentialSummary(s)) · \(store.permissionSettings(s).summary)")
-                                // Chat only until Permissions allows more; the label opens it.
-                                if chatOnly {
-                                    Button("Chat only") { store.permissionSheet = s }.buttonStyle(.plain).foregroundStyle(campGreen).help("Open Permissions to let Codex edit files and run commands")
-                                }
-                            }.font(.system(size: 10)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+                            Text(store.chatRunning(s) ? "Steer now or queue for after this turn" : s.isCloud ? (store.executionSession(s)?.executionLocation == "cloud" ? "Saved to Camp · Runs in Cloud with the selected account" : "Saved to Camp · Runs on the session owner's Mac after approval") : store.activityFor(s) != nil ? "Open in \(s.provider) · Camp queue waits until it is closed" : store.chatOnly(s) ? store.credentialSummary(s) : "\(store.credentialSummary(s)) · \(store.permissionSettings(s).summary)")
+                                .font(.system(size: 11)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 8)
                             // Codex can't send Camp's context tools to a model provider yet.
                             if s.backend == nil {

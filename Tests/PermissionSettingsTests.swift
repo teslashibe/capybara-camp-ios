@@ -10,6 +10,13 @@ import Foundation
         precondition(!PermissionSettings(sandbox: "workspace-write", claudeMode: "auto").valid(for: "Codex"))
         precondition(!PermissionSettings(approval: "never", reviewer: "auto_review").valid(for: "Codex"))
         precondition(PermissionSettings(claudeMode: "dontAsk").valid(for: "Claude"))
+        // Unsandboxed or unattended choices keep the CLI's caution and are confirmed before applying.
+        precondition(PermissionSettings.label("danger-full-access") == "Full access (no sandbox)" && PermissionSettings.label("bypassPermissions") == "Bypass permissions (no prompts)")
+        precondition(PermissionSettings(sandbox: "workspace-write", approval: "on-request").warnings.isEmpty && PermissionSettings(claudeMode: "dontAsk").warnings.isEmpty)
+        precondition(PermissionSettings(profile: ":danger-full-access").warnings.count == 1 && PermissionSettings(sandbox: "danger-full-access").dangerAction == "Allow full access")
+        precondition(PermissionSettings(sandbox: "read-only", approval: "never").dangerAction == "Allow without asking")
+        precondition(PermissionSettings(claudeMode: "bypassPermissions").dangerAction == "Bypass permissions")
+        precondition(PermissionSettings(sandbox: "danger-full-access", approval: "never").warnings.count == 2 && PermissionSettings(sandbox: "danger-full-access", approval: "never").dangerAction == "Apply these permissions")
         // Codex's auto_review reviewer asks for an OpenAI model, which a provider profile doesn't serve.
         let keyed = CampSession(id: "Codex:/tmp/.codex-openrouter:one", sessionID: "one", provider: "Codex", sourceID: "Codex:/tmp/.codex-openrouter", sourceLabel: "OpenRouter", root: "/tmp/.codex-openrouter", title: "Provider", cwd: "/tmp", updated: 1, path: "", accountID: "", archived: false, backend: ModelProviderBackend(preset: "openrouter", providerID: "openrouter", name: "OpenRouter", keyAccount: "openrouter@/tmp/.codex-openrouter"))
         precondition(!PermissionSettings(approval: "on-request", reviewer: "auto_review").valid(for: keyed) && PermissionSettings(approval: "on-request", reviewer: "user").valid(for: keyed))
@@ -24,9 +31,17 @@ import Foundation
             fixtureProcess("permission-approval", [trace.path, requestID])
         })
         store.executionContextReader = { session in ExecutionContext(fingerprint: String(repeating: "a", count: 64), cwd: session.cwd, profile: session.root, provider: session.provider, permissionSummary: "Fixture") }
+        // A session starts chat only; "Allow edits" opens Permissions on a safe edit preset.
+        precondition(store.chatOnly(source))
+        precondition(PermissionSettings.allowEdits(for: "Codex") == PermissionSettings(sandbox: "workspace-write", approval: "on-request") && PermissionSettings.allowEdits(for: "Codex").warnings.isEmpty)
+        precondition(PermissionSettings.allowEdits(for: "Claude").valid(for: "Claude") && PermissionSettings.allowEdits(for: "Claude").warnings.isEmpty)
+        store.openPermissions(source, allowingEdits: true)
+        precondition(store.permissionSheet?.id == source.id && store.permissionPreset == PermissionSettings.allowEdits(for: "Codex"))
+        store.permissionSheet = nil; store.openPermissions(source)
+        precondition(store.permissionPreset == nil); store.permissionSheet = nil
         let initial = PermissionSettings(sandbox: "read-only", approval: "on-request", reviewer: "user")
         try await store.applyPermissions(initial, session: source, preview: false)
-        precondition(store.sessionPermissions.grants[source.id] != nil)
+        precondition(store.sessionPermissions.grants[source.id] != nil && !store.chatOnly(source))
         precondition(store.start(source, prompt: "Test", model: "", tuning: ModelTuning()))
         try await until { store.conversations[source.id]?.approvals.count == 1 }
         let run = store.conversations[source.id]!
