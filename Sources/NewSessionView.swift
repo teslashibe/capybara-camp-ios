@@ -232,6 +232,8 @@ struct NewSessionView: View {
                 prompt = draft.prompt; editable = draft.editable
                 promptFocused = true
             }
+            // Saved model lists stand in for catalogs the next scan hasn't brought.
+            .task { if profiles.contains(where: { $0.backend != nil }) && store.modelProviders.profiles.isEmpty { await store.modelProviders.refresh() } }
             .onChange(of: models.map(\.id)) { _, ids in if !model.isEmpty && !ids.contains(model) || model.isEmpty { model = store.defaultNewSessionModel(sourceID) } }
     }
 

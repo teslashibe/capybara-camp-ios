@@ -245,6 +245,8 @@ enum ModelProviderKeys {
     var selection: ProviderProfile? { profiles.first { $0.profile == selectedID } }
     func hasKey(_ profile: ProviderProfile) -> Bool { savedKeys.contains(profile.keyAccount) }
     func showsStatus(for target: String) -> Bool { focus == target && !(working.isEmpty && error.isEmpty && notice.isEmpty) }
+    // An error found in a form before the helper runs, shown beside that form.
+    func fail(_ message: String, for target: String) { focus = target; error = message; detail = ""; notice = "" }
 
     // The helper lists candidates best first: the provider's own picks, then
     // coding models, then the rest.

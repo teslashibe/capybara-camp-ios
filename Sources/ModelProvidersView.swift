@@ -262,7 +262,7 @@ struct ModelProvidersView: View {
     private func saveEdit(_ profile: ProviderProfile) {
         let parsed: [String: String]
         do { parsed = profile.preset == "custom" ? try ModelProviders.headers(editHeaders) : [:] }
-        catch { providers.editing = profile.profile; providers.error = error.localizedDescription; providers.detail = ""; return }
+        catch { providers.fail(error.localizedDescription, for: profile.profile); return }
         let name = editName, url = editURL, value = editKey
         Task { if await providers.edit(profile, name: name, baseURL: url, headers: parsed, key: value) { editKey = "" } }
     }
@@ -311,7 +311,7 @@ struct ModelProvidersView: View {
     private func add() {
         let parsed: [String: String]
         do { parsed = preset == "custom" ? try ModelProviders.headers(headers) : [:] }
-        catch { providers.error = error.localizedDescription; providers.detail = ""; return }
+        catch { providers.fail(error.localizedDescription, for: ""); return }
         let value = key
         Task {
             guard await providers.add(preset: preset, name: name, baseURL: baseURL, headers: parsed, model: preset == "custom" ? model : "", key: value) != nil else { return }
