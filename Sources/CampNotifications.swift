@@ -472,10 +472,10 @@ struct CampNotificationToast: View {
                     Text(notices.toastCount > 1 ? "View all" : "View").fontWeight(.medium)
                         .padding(.horizontal, 9).frame(minHeight: 28)
                         .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
-                }.buttonStyle(.plain).focusable().focused($focused, equals: .open)
+                }.buttonStyle(.plain).campFocusable().focused($focused, equals: .open)
                     .accessibilityLabel(notices.toastCount > 1 ? "Open notifications" : "Open result")
                 Button { notices.dismissToast() } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }
-                    .buttonStyle(.plain).focusable().focused($focused, equals: .dismiss).help("Dismiss notification").accessibilityLabel("Dismiss notification")
+                    .buttonStyle(.plain).campFocusable().focused($focused, equals: .dismiss).help("Dismiss notification").accessibilityLabel("Dismiss notification")
             }.font(.system(size: 11)).foregroundStyle(.white)
                 .padding(.leading, 13).padding(.trailing, 10).padding(.vertical, 9)
                 .background(Color(hex: 0x405849), in: RoundedRectangle(cornerRadius: 7))
@@ -506,20 +506,20 @@ struct CampNotificationsView: View {
                 Spacer()
                 Button { store.notificationSheet = false } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }
                     .buttonStyle(.plain).help("Close notifications").accessibilityLabel("Close notifications")
-                    .keyboardShortcut(.cancelAction).focusable().focused($closeFocused)
+                    .keyboardShortcut(.cancelAction).campFocusable().focused($closeFocused)
                     .onKeyPress(keys: [.space, .return]) { _ in store.notificationSheet = false; return .handled }
             }
             HStack(spacing: 6) {
                 CampSegmentedControl(options: [(true, "All"), (false, notices.unread > 0 ? "Unread · \(notices.unread)" : "Unread")], selection: $showRead).frame(width: 142)
                 Spacer()
                 Button { Task { await notices.markAllRead() } } label: { Image(systemName: "checkmark").frame(width: 28, height: 28) }
-                    .buttonStyle(.plain).focusable().help("Mark all as read").accessibilityLabel("Mark all as read").disabled(notices.unread == 0)
+                    .buttonStyle(.plain).campFocusable().help("Mark all as read").accessibilityLabel("Mark all as read").disabled(notices.unread == 0)
                     .onKeyPress(keys: [.space, .return]) { _ in
                         guard notices.unread > 0 else { return .ignored }
                         Task { await notices.markAllRead() }; return .handled
                     }
                 Button { settings = true } label: { Image(systemName: "gearshape").frame(width: 28, height: 28) }
-                    .buttonStyle(.plain).focusable().help("Notification settings").accessibilityLabel("Notification settings")
+                    .buttonStyle(.plain).campFocusable().help("Notification settings").accessibilityLabel("Notification settings")
                     .onKeyPress(keys: [.space, .return]) { _ in settings = true; return .handled }
             }
             ScrollView {
@@ -574,7 +574,7 @@ struct CampNotificationsView: View {
                 .background(notice.read ? Color.clear : Color(hex: 0xEDF0E7), in: RoundedRectangle(cornerRadius: 7))
                 .overlay(alignment: .bottom) { Rectangle().fill(campInk.opacity(0.08)).frame(height: 1) }
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).focusable().accessibilityValue(notice.read ? "Read" : "Unread")
+        }.buttonStyle(.plain).campFocusable().accessibilityValue(notice.read ? "Read" : "Unread")
             .accessibilityIdentifier("camp-notification-\(notice.id)")
             .onKeyPress(keys: [.space, .return]) { _ in notices.pendingOpen = notice.id; return .handled }
             .contextMenu { Button("Mark read") { Task { await notices.markRead(notice.id) } }.disabled(notice.read) }

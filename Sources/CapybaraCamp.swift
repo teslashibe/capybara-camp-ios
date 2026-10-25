@@ -1547,7 +1547,7 @@ struct RootView: View {
                     .disabled(store.creatingPlan)
                 if store.creatingPlan { ProgressView().controlSize(.small).accessibilityLabel("Preparing planning defaults") }
                 CampConnectionButton(cloud: store.cloud) { showCamp = true }
-                CampNotificationButton(notices: store.notifications) { store.notificationSheet = true }.focusable().focused($notificationButtonFocused)
+                CampNotificationButton(notices: store.notifications) { store.notificationSheet = true }.campFocusable().focused($notificationButtonFocused)
             }
             HStack {
                 HStack(spacing: 9) {

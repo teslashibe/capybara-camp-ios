@@ -38,6 +38,25 @@ struct CampDropdownLabel: View {
     }
 }
 
+extension View {
+    /// Focusable without the blue system ring. A quiet outline in Camp's green
+    /// marks keyboard focus only while Full Keyboard Access is on, so the focus
+    /// a window gives its first control on launch stays invisible to pointer users.
+    func campFocusable(_ enabled: Bool = true, cornerRadius: CGFloat = 7) -> some View {
+        overlay { CampFocusOutline(cornerRadius: cornerRadius) }.focusable(enabled).focusEffectDisabled()
+    }
+}
+
+private struct CampFocusOutline: View {
+    @Environment(\.isFocused) private var focused
+    let cornerRadius: CGFloat
+    var body: some View {
+        if focused && NSApp.isFullKeyboardAccessEnabled {
+            RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(campGreen.opacity(0.6), lineWidth: 1.5).allowsHitTesting(false)
+        }
+    }
+}
+
 struct CampIconLabel: View {
     let symbol: String
     var body: some View {
@@ -49,7 +68,7 @@ struct CampKeyboardAction: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     let action: () -> Void
     func body(content: Content) -> some View {
-        content.focusable()
+        content.campFocusable()
             .onKeyPress(keys: [.space, .return]) { _ in
                 guard isEnabled else { return .ignored }
                 action()
@@ -199,7 +218,7 @@ struct CampSegmentedControl<Value: Hashable>: View {
                         .background(selection == option.value ? Color(hex: 0xCDCCC6) : .clear)
                         .clipShape(RoundedRectangle(cornerRadius: 7))
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).focusable().focused($focused, equals: option.value)
+                }.buttonStyle(.plain).campFocusable().focused($focused, equals: option.value)
                     .accessibilityLabel(option.title)
                     .accessibilityValue(selection == option.value ? "Selected" : "")
                     .onKeyPress(keys: [.space, .return]) { _ in
