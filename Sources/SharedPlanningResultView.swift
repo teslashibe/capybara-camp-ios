@@ -27,7 +27,7 @@ struct SharedPlanningResultView: View {
             Divider()
             VStack(alignment: .leading, spacing: 14) {
                 header
-                Text(result.version.brief).font(.system(size: 12)).textSelection(.enabled).lineLimit(4)
+                PlanningBriefText(text: result.version.brief).id("\(result.id):\(result.version.version)")
                 if let imported = result.version.imported {
                     Label("Imported history · " + planningStateLabel(imported.state), systemImage: "tray.and.arrow.down")
                         .font(.system(size: 11)).foregroundStyle(campMuted)

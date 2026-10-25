@@ -35,6 +35,8 @@ import Foundation
         let labels = ["needs_review": "Needs review", "draft": "Draft", "pending": "Waiting", "claimed": "Starting", "started": "Running",
             "queued": "Queued", "cancel_requested": "Stopping", "outcome_unknown": "Unconfirmed", "unknown": "Unconfirmed", "complete": "Complete"]
         for (state, label) in labels { precondition(planningStateLabel(state) == label, "Raw planning state \(state) reached a label") }
+        precondition(!planningBriefIsLong("A bounded plan") && !planningBriefIsLong("One\nTwo\nThree"))
+        precondition(planningBriefIsLong("One\nTwo\nThree\nFour") && planningBriefIsLong(String(repeating: "x", count: 241)), "A long started brief must offer Show full brief")
         precondition(engine.ticket(id)?.current.budgetPolicy == "calls", "New plans must start with the turn limit on")
         precondition(PlanningMode.comparison.startRequirement(brief: "A bounded plan", budgetPolicy: "calls") == nil)
         precondition(PlanningMode.comparison.startRequirement(brief: " \n", budgetPolicy: "calls") == "Write a brief to start")

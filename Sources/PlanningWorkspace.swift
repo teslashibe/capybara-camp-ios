@@ -112,6 +112,27 @@ struct PlanningBriefEditor: View {
     }
 }
 
+// A started brief stays short so it never squeezes the planner panes; the
+// full text scrolls in a bounded box when expanded.
+struct PlanningBriefText: View {
+    let text: String
+    @State private var expanded = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if expanded {
+                ScrollView { Text(text).font(.system(size: 12)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(maxHeight: 160)
+            } else {
+                Text(text).font(.system(size: 12)).textSelection(.enabled).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if planningBriefIsLong(text) {
+                Button(expanded ? "Show less" : "Show full brief") { expanded.toggle() }
+                    .buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(campGreen)
+            }
+        }
+    }
+}
+
 struct PlanningModelMenu: View {
     @ObservedObject var store: CampStore
     let id: String
@@ -248,7 +269,7 @@ struct PlanningWorkspace: View {
                             }.font(.system(size: 11)).frame(maxWidth: 240) }
                         }.padding(.horizontal, 22).padding(.bottom, 12)
                     } else {
-                        Text(plan.current.brief).font(.system(size: 12)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.bottom, 10)
+                        PlanningBriefText(text: plan.current.brief).id("\(id):\(plan.current.number)").padding(.horizontal, 22).padding(.bottom, 10)
                         if !plan.current.sources.isEmpty {
                             ScrollView(.horizontal) {
                                 HStack {

@@ -36,6 +36,12 @@ func planningStateLabel(_ state: String) -> String {
     }
 }
 
+// A started brief shows three lines until expanded; past that it gets a
+// Show full brief control.
+func planningBriefIsLong(_ text: String) -> Bool {
+    text.count > 240 || text.split(separator: "\n", omittingEmptySubsequences: false).count > 3
+}
+
 // The brief's size once it nears the 8 KB limit both planners enforce.
 func planningBriefSize(_ text: String) -> String? {
     let bytes = text.utf8.count
