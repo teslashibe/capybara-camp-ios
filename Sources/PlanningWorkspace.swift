@@ -106,7 +106,7 @@ struct PlanningBriefEditor: View {
                 }
                 .accessibilityLabel("Planning brief").accessibilityHint("Describe the change you want planned")
             if let size = planningBriefSize(text) {
-                Text(size).font(.system(size: 10)).foregroundStyle(text.utf8.count > 8192 ? .orange : campMuted)
+                Text(size).font(.system(size: 10)).foregroundStyle(text.utf8.count > 8192 ? campWarning : campMuted)
             }
         }
     }
