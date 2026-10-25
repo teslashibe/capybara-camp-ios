@@ -104,7 +104,7 @@ struct CampProjectsView: View {
                 Divider()
                 ForEach(Array(pending.prefix(8))) { item in
                     HStack {
-                        Label(["failed","conflict"].contains(item.state) ? "Project change needs review: "+item.error : "Project change waiting to sync",systemImage:item.state=="conflict" ? "exclamationmark.circle":"clock")
+                        Label(["failed","conflict"].contains(item.state) ? "Project change needs review · "+item.problem : "Project change waiting to sync",systemImage:item.state=="conflict" ? "exclamationmark.circle":"clock")
                         Spacer()
                         if ["failed","conflict"].contains(item.state) { Button("Discard") { Task { await cloud.discardProjectChange(item) } } }
                     }.font(.caption)

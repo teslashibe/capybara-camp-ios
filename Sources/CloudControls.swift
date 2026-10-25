@@ -41,6 +41,28 @@ extension CloudOutboxItem {
         return value
     }
     var controlPending: Bool { cloudControl != nil && ["pending", "sending", "waiting"].contains(state) }
+    // Why an unsent change stopped, in plain words. The outbox keeps the
+    // server's code; people read what happened instead.
+    var problem: String {
+        switch error {
+        case "revision_conflict": return "This changed on another device"
+        case "request_conflict": return "This conflicts with an earlier change"
+        case "snapshot_required": return "Camp needs to refresh first"
+        case "request_state_changed": return "This request already finished or changed"
+        case "transfer_in_progress": return "A move between this Mac and the cloud is in progress"
+        case "not_available": return "This is no longer shared with you"
+        case "origin_denied", "git_access_unavailable": return "You don't have access to this"
+        case "git_sign_in_required": return "Sign in to GitHub again"
+        case "body_too_large": return "This change is too large to sync"
+        case "attachment_storage_limit": return "This Camp is out of attachment storage"
+        case "child_history_limit": return "This session has too much subagent history to sync"
+        case "token_ceiling_unavailable": return "This provider can't enforce the plan's token limit"
+        default:
+            // Messages the app writes itself are already sentences.
+            if error.contains(" ") { return error }
+            return state == "conflict" ? "This changed on another device" : "Camp didn't accept this change"
+        }
+    }
 }
 
 struct CloudControlQueueView: View {
@@ -57,7 +79,7 @@ struct CloudControlQueueView: View {
             if let value = item.cloudControl {
                 HStack(spacing: 8) {
                     Image(systemName: item.controlPending ? "clock" : "exclamationmark.circle")
-                    Text(item.controlPending ? (item.state == "waiting" ? "Waiting for the provider to accept your \(value.control.type == "steer" ? "direction" : "answer")" : "Saved on this Mac · Waiting to send") : "\(item.error) · Check the transcript")
+                    Text(item.controlPending ? (item.state == "waiting" ? "Waiting for the provider to accept your \(value.control.type == "steer" ? "direction" : "answer")" : "Saved on this Mac · Waiting to send") : "\(item.problem) · Check the transcript")
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     if !item.controlPending {

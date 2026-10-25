@@ -190,7 +190,7 @@ struct CloudRequestQueueView: View {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(request.promptLabel).lineLimit(2)
-                            Text(stateName(request.state, cloud: request.executionLocation == "cloud")).foregroundStyle(campMuted)
+                            Text(Self.stateLabel(request.state, cloud: request.executionLocation == "cloud")).foregroundStyle(campMuted)
                             if let credit = cloud.requestCredit(request) { Text(credit).foregroundStyle(campMuted) }
                         }
                         Spacer()
@@ -205,7 +205,8 @@ struct CloudRequestQueueView: View {
                 }
                 ForEach(pending) { item in
                     HStack(alignment: .top) {
-                        Label(item.state == "pending" || item.state == "sending" ? "Saved on this Mac · Waiting to sync" : "Needs review · \(item.error)", systemImage: item.state == "pending" ? "clock" : "exclamationmark.circle")
+                        let waiting = item.state == "pending" || item.state == "sending"
+                        Label(waiting ? "Saved on this Mac · Waiting to sync" : "Needs review · \(item.problem)", systemImage: waiting ? "clock" : "exclamationmark.circle")
                             .foregroundStyle(campMuted)
                         Spacer()
                         if ["failed", "conflict"].contains(item.state) {
@@ -217,7 +218,8 @@ struct CloudRequestQueueView: View {
             }.font(.system(size: 11)).padding(12).background(campInk.opacity(0.035)).clipShape(RoundedRectangle(cornerRadius: 9))
         }
     }
-    private func stateName(_ state: String, cloud: Bool) -> String {
+    // Every request state reads as a sentence; raw states never reach the queue.
+    static func stateLabel(_ state: String, cloud: Bool) -> String {
         let location = cloud ? "in the cloud" : "on the owner's Mac"
         switch state {
         case "pending_approval": return "Waiting for the session owner's approval"
@@ -226,7 +228,10 @@ struct CloudRequestQueueView: View {
         case "started": return "Running \(location)"
         case "cancel_requested": return "Stopping \(location)"
         case "outcome_unknown": return "Delivery unconfirmed · The owner must review the transcript"
-        default: return state.replacingOccurrences(of: "_", with: " ").capitalized
+        case "completed": return "Completed"
+        case "failed": return "Failed"
+        case "cancelled": return "Cancelled"
+        default: return "Waiting for an update"
         }
     }
 }

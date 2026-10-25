@@ -98,8 +98,21 @@ import Darwin
         let kept = try await cache.outbox(scope), saved = try await cache.sessions(scope)
         check(kept.count == 1 && saved.map(\.id) == [value.id], "sign in again keeps unsent changes and saved history")
     }
+    // Queue rows read as sentences; server codes and raw states stay hidden.
+    @MainActor static func queueLabelChecks() {
+        func item(_ state: String, _ error: String) -> CloudOutboxItem {
+            CloudOutboxItem(id: UUID().uuidString, scope: "fixture", method: "POST", path: "/v1/camps/c/sessions/s/requests", body: Data(), state: state, error: error)
+        }
+        check(item("conflict", "revision_conflict").problem == "This changed on another device", "conflict code reads as a sentence")
+        check(item("failed", "not_available").problem == "This is no longer shared with you", "missing item reads as a sentence")
+        check(item("failed", "some_new_code").problem == "Camp didn't accept this change" && item("conflict", "").problem == "This changed on another device", "unknown codes never reach the screen")
+        check(item("failed", "The server returned an invalid receipt").problem == "The server returned an invalid receipt", "app-written messages pass through")
+        check(CloudRequestQueueView.stateLabel("claimed", cloud: true) == "Starting in the cloud" && CloudRequestQueueView.stateLabel("queued", cloud: false) == "Queued on the owner's Mac", "request states read as sentences")
+        check(CloudRequestQueueView.stateLabel("some_future_state", cloud: true) == "Waiting for an update" && CloudRequestQueueView.stateLabel("cancelled", cloud: false) == "Cancelled", "raw request states never reach the queue")
+    }
     @MainActor static func main() async throws {
         try streamProjectionChecks()
+        queueLabelChecks()
         try await signInAgainChecks()
         let privacyScope = CloudScope(origin: "https://camp.example", userId: UUID().uuidString, campId: UUID().uuidString)
         var restricted = request(privacyScope, session: session(privacyScope))
