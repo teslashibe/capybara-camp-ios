@@ -125,7 +125,7 @@ struct ModelProvidersView: View {
 
     private func damaged(_ profile: ProviderProfile) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(profile.problem ?? "").font(.system(size: 12)).foregroundStyle(campWarning).fixedSize(horizontal: false, vertical: true)
+            CampErrorText(profile.problem ?? "", size: 12)
             info("Folder", abbreviatedHome(profile.profile), monospaced: true)
             HStack { Spacer(); Button("Remove", role: .destructive) { removing = profile } }.font(.system(size: 12)).disabled(!providers.working.isEmpty)
         }

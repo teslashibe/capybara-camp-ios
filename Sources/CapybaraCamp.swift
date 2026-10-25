@@ -1622,7 +1622,7 @@ struct RootView: View {
             VStack(alignment: .leading, spacing: 8) {
                 let health = store.localHealth
                 HStack(spacing: 7) {
-                    if health.state == .syncing { ProgressView().controlSize(.mini).frame(width: 8, height: 8) }
+                    if health.state == .syncing { ProgressView().controlSize(.mini).frame(width: 12, height: 12) }
                     else { Circle().fill(health.state == .ok ? campGreen : campWarning).frame(width: 6, height: 6) }
                     Text(health.title).font(.system(size: 11, weight: .medium))
                 }
@@ -2030,7 +2030,7 @@ struct ChatView: View {
                             }.padding(.horizontal, 10).padding(.vertical, 6).background(campGreen.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 8))
                         }
                         TextEditor(text: $store.draft).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 64, maxHeight: 84)
-                            .accessibilityLabel("Message to \(s.displayProvider)").accessibilityHint(composerPrompt(s))
+                            .accessibilityLabel("Message \(s.displayProvider)").accessibilityHint(composerPrompt(s))
                             .padding(8)
                             .overlay(alignment: .topLeading) {
                                 if store.draft.isEmpty {
