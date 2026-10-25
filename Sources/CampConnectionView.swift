@@ -108,6 +108,7 @@ struct CampConnectionView: View {
 // grants access to provider accounts or publishes any local sessions.
 struct CampSignInForm: View {
     @ObservedObject var cloud: CampConnection
+    @State private var resent = false
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Connect to your shared Camp").font(.headline)
@@ -118,9 +119,13 @@ struct CampSignInForm: View {
             TextField("Email address", text: $cloud.email).textContentType(.emailAddress)
                 .accessibilityLabel("Camp email address").disabled(cloud.codeRequested || cloud.busy)
             if cloud.codeRequested {
-                SecureField("Email code", text: $cloud.code).accessibilityLabel("Email verification code").disabled(cloud.busy)
+                Text(resent ? "We sent a new code to \(cloud.email)" : "Enter the code we sent to \(cloud.email)")
+                    .font(.system(size: 12)).foregroundStyle(campMuted)
+                TextField("Email code", text: $cloud.code).textContentType(.oneTimeCode)
+                    .accessibilityLabel("Email verification code").disabled(cloud.busy)
                 HStack {
-                    Button("Use a different address") { cloud.codeRequested = false; cloud.code = ""; cloud.error = "" }.disabled(cloud.busy)
+                    Button("Use a different address") { cloud.codeRequested = false; cloud.code = ""; cloud.error = ""; resent = false }.disabled(cloud.busy)
+                    Button("Resend code") { Task { await cloud.sendCode(); resent = cloud.codeRequested && cloud.error.isEmpty } }.disabled(cloud.busy)
                     Spacer()
                     Button("Sign in") { Task { await cloud.verifyCode() } }
                         .buttonStyle(.borderedProminent).tint(campGreen).disabled(cloud.busy || cloud.code.isEmpty)
