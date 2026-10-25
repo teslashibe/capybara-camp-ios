@@ -140,9 +140,10 @@ struct RunLocationView: View {
             }
             .onChange(of: candidates.map(\.id)) { _, _ in chooseAccount() }
             .onChange(of: location) { _, _ in review = false; approved = false; localError = "" }
-            .sheet(isPresented: $manageAccounts) { VStack(alignment: .leading) { ScrollView { CampProviderAccountsView(cloud: cloud) }; HStack { Spacer(); Button("Done") { manageAccounts = false } } }.padding(24).frame(width: 600, height: 600).background(campCream) }
-            .sheet(isPresented: $manageGit) { VStack(alignment: .leading) { ScrollView { CampGitConnectionsView(cloud: cloud) }; HStack { Spacer(); Button("Done") { manageGit = false } } }.padding(24).frame(width: 600, height: 600).background(campCream) }
-            .sheet(isPresented: $connectCamp) { CampConnectionView(cloud: cloud) }
+            // Nested sheets fit inside Run on and, like every app sheet, let Quit through.
+            .sheet(isPresented: $manageAccounts) { VStack(alignment: .leading) { ScrollView { CampProviderAccountsView(cloud: cloud) }; HStack { Spacer(); Button("Done") { manageAccounts = false }.keyboardShortcut(.cancelAction) } }.padding(24).frame(width: 520, height: 540).background(campCream).campWindowBehavior() }
+            .sheet(isPresented: $manageGit) { VStack(alignment: .leading) { ScrollView { CampGitConnectionsView(cloud: cloud) }; HStack { Spacer(); Button("Done") { manageGit = false }.keyboardShortcut(.cancelAction) } }.padding(24).frame(width: 520, height: 540).background(campCream).campWindowBehavior() }
+            .sheet(isPresented: $connectCamp) { CampConnectionView(cloud: cloud, size: CGSize(width: 520, height: 540)).campWindowBehavior() }
     }
     var localForm: some View {
         VStack(alignment: .leading, spacing: 12) {

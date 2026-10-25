@@ -14,6 +14,8 @@ struct CampConnectionButton: View {
 
 struct CampConnectionView: View {
     @ObservedObject var cloud: CampConnection
+    // Opened on top of another sheet, Your Camp must fit inside it.
+    var size = CGSize(width: 620, height: 640)
     @Environment(\.dismiss) private var dismiss
     @State private var projectName = ""
     @State private var inviteEmail = ""
@@ -41,7 +43,7 @@ struct CampConnectionView: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.padding(26).frame(width: 620, height: 640).background(campCream)
+        }.padding(26).frame(width: size.width, height: size.height).background(campCream)
     }
 
     var connected: some View {
