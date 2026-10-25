@@ -1772,6 +1772,10 @@ struct ChatView: View {
     @State private var subagentsExpanded = true
     @State private var contextPicking = false
     @State private var contextQuery = ""
+    // Follow new messages only while the reader is at the end of the chat.
+    @State private var followLatest = true
+    // The first message shown before "Load earlier messages", kept in view.
+    @State private var earlierAnchor: String?
     var currentChild: ChildSession? { store.children.first { $0.id == pickedChild?.id } }
     var body: some View {
         GeometryReader { bounds in
@@ -1851,11 +1855,13 @@ struct ChatView: View {
                     HStack { Text(s.sourceLabel).font(.system(size: 10, weight: .medium)); if !s.accountID.isEmpty { Text("· author \(s.accountID.prefix(8))").font(.system(size: 10)).foregroundStyle(campMuted) }; ExecutionLocationButton(store:store,session:s); Spacer(); Menu(store.stage(s).rawValue) { ForEach(Stage.allCases, id: \.self) { stage in Button(stage.rawValue) { store.move(s.id, stage) } } }.fixedSize() }.padding(.horizontal, 22).padding(.vertical, 10)
                     SessionContextChips(store: store, mentions: store.mentions, destination: s, transcriptStrip: true)
                       ScrollViewReader { proxy in
-                        CampTranscriptViewport(padding: 25, followBottom: { proxy.scrollTo("bottom", anchor: .bottom) }) {
+                        CampTranscriptViewport(padding: 25, pinned: $followLatest, followBottom: { proxy.scrollTo("bottom", anchor: .bottom) }) {
                             // Pages are bounded to 120 messages; measure their real heights so
                             // scrolling to the end cannot land in a lazy stack's estimated gap.
                             VStack(alignment: .leading, spacing: 22) {
-                                if s.isCloud ? store.remoteHasMore : store.historyTotal > store.messages.count { Button("Load earlier messages") { store.loadHistory(more: true) }.font(.caption) }
+                                if s.isCloud ? store.remoteHasMore : store.historyTotal > store.messages.count {
+                                    Button("Load earlier messages") { earlierAnchor = store.messages.first?.id; followLatest = false; store.loadHistory(more: true) }.font(.caption)
+                                }
                                 if store.loading { ProgressView().controlSize(.small) }
                                 ForEach(store.messages) { m in MessageView(message: m, provider: s.displayProvider, attachmentAccess: store.attachmentAccess(session: s, message: m)).equatable().id(m.id) }
                                 if let run = store.conversation(s) { MessageView(message: run.streamedMessage, provider: s.displayProvider) }
@@ -1864,12 +1870,23 @@ struct ChatView: View {
                             }
                         }
                         .onReceive(store.$messages) { new in
-                            let target = store.notificationMessageID.flatMap { id in new.contains(where: { $0.id == id }) ? id : nil } ?? "bottom"
-                            DispatchQueue.main.async { if store.selectedID == s.id { proxy.scrollTo(target, anchor: .bottom) } }
+                            // Older messages arrived above: stay on the message the reader was at.
+                            if let anchor = earlierAnchor, new.first?.id != anchor, new.contains(where: { $0.id == anchor }) {
+                                earlierAnchor = nil
+                                DispatchQueue.main.async { if store.selectedID == s.id { proxy.scrollTo(anchor, anchor: .top) } }
+                                return
+                            }
+                            let target = store.notificationMessageID.flatMap { id in new.contains(where: { $0.id == id }) ? id : nil }
+                            guard target != nil || followLatest else { return }
+                            DispatchQueue.main.async { if store.selectedID == s.id { proxy.scrollTo(target ?? "bottom", anchor: .bottom) } }
                         }
                         .onChange(of: store.notificationMessageID) { _, id in if let id, store.messages.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .bottom) } }
                         .onChange(of: store.liveText) { _, _ in
+                            guard followLatest else { return }
                             DispatchQueue.main.async { if store.selectedID == s.id { proxy.scrollTo("bottom", anchor: .bottom) } }
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            if !followLatest { CampJumpToLatest { followLatest = true; proxy.scrollTo("bottom", anchor: .bottom) } }
                         }
                         .onAppear { proxy.scrollTo("bottom", anchor: .bottom); if s.isCloud { store.loadHistory(silent: true) } }
                         .onDisappear { if s.isCloud { store.cloud.live.stop() } }
@@ -1921,11 +1938,11 @@ struct ChatView: View {
                             }
                             if store.chatRunning(s) {
                                 Button("Stop", role: .destructive) { store.stop() }
-                                Button(store.steering ? "Sending…" : "Steer") { store.steerDraft() }.buttonStyle(.borderedProminent).tint(campGreen)
+                                Button(store.steering ? "Sending…" : "Steer") { followLatest = true; store.steerDraft() }.buttonStyle(.borderedProminent).tint(campGreen)
                                     .disabled(!store.readyToSteer || store.steering || store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).keyboardShortcut(.return, modifiers: .command)
                                     .help(s.provider == "Codex" ? "Add input to the current turn" : "Interrupt the current response and send the new direction")
                             } else {
-                                Button { store.send() } label: { Label("Send", systemImage: "arrow.up") }.buttonStyle(.borderedProminent).tint(campGreen)
+                                Button { followLatest = true; store.send() } label: { Label("Send", systemImage: "arrow.up") }.buttonStyle(.borderedProminent).tint(campGreen)
                                     .disabled(store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.loading || store.activityFor(s) != nil || store.preparingPrompts.contains(s.id)).keyboardShortcut(.return, modifiers: .command)
                             }
                         }
@@ -1942,6 +1959,7 @@ struct ChatView: View {
         .task(id: store.selectedID) {
             pickedChild = nil
             contextPicking = false
+            followLatest = true; earlierAnchor = nil
             if let session=store.selected,session.isCloud {store.loadChildren(session)}
             else if let session = store.selected, let local = store.executionSource(session) { store.loadChildren(local) }
             else { store.children = [] }

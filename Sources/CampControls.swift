@@ -375,26 +375,58 @@ struct PlanningStageBar: View {
     }
 }
 
+private struct CampTranscriptFrame: PreferenceKey {
+    static let defaultValue = CGRect.zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
 // A fixed content width makes narrow planning columns wrap their transcripts
 // instead of allowing text to draw over the adjacent provider's conversation.
+// With `pinned`, the viewport reports whether the reader is at the end: new
+// content at the bottom keeps it pinned, scrolling up releases it, and size
+// changes only follow the bottom while it is pinned.
 struct CampTranscriptViewport<Content: View>: View {
     let padding: CGFloat
+    let pinned: Binding<Bool>?
     let followBottom: () -> Void
     let content: Content
-    init(padding: CGFloat = 14, followBottom: @escaping () -> Void = {}, @ViewBuilder content: () -> Content) {
-        self.padding = padding; self.followBottom = followBottom; self.content = content()
+    @State private var lastTop: CGFloat?
+    init(padding: CGFloat = 14, pinned: Binding<Bool>? = nil, followBottom: @escaping () -> Void = {}, @ViewBuilder content: () -> Content) {
+        self.padding = padding; self.pinned = pinned; self.followBottom = followBottom; self.content = content()
     }
     var body: some View {
         GeometryReader { viewport in
             ScrollView {
                 content.frame(width: max(0, viewport.size.width - padding * 2), alignment: .leading).padding(padding)
+                    .background {
+                        if pinned != nil { GeometryReader { frame in Color.clear.preference(key: CampTranscriptFrame.self, value: frame.frame(in: .named("campTranscript"))) } }
+                    }
             }.clipped()
+                .onPreferenceChange(CampTranscriptFrame.self) { frame in
+                    guard let pinned else { return }
+                    let atEnd = frame.maxY <= viewport.size.height + 40
+                    let scrolledUp = lastTop.map { frame.minY > $0 + 0.5 } ?? false
+                    lastTop = frame.minY
+                    let next = atEnd || (pinned.wrappedValue && !scrolledUp)
+                    if next != pinned.wrappedValue { pinned.wrappedValue = next }
+                }
+                // Re-pinned, for example by Jump to latest or a new session: measure afresh.
+                .onChange(of: pinned?.wrappedValue ?? true) { _, value in if value { lastTop = nil } }
                 .task(id: [viewport.size.width, viewport.size.height]) {
                     await Task.yield()
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, pinned?.wrappedValue ?? true else { return }
                     followBottom()
                 }
-        }
+        }.coordinateSpace(name: "campTranscript")
+    }
+}
+
+// Shown over a transcript while the reader has scrolled away from the end.
+struct CampJumpToLatest: View {
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { Label("Jump to latest", systemImage: "arrow.down").font(.system(size: 11)) }
+            .controlSize(.small).padding(12).help("Scroll to the newest message and keep following")
     }
 }
 
