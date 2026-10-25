@@ -167,8 +167,8 @@ A tool command can still read the per-launch bearer while the turn runs, but it
 stops working when the launch ends and it can only reach the configured
 provider. The helper also removes `CAMP_PROVIDER_TOKEN` from every launch's
 inherited environment, and `VENICE_API_KEY`, `OPENROUTER_API_KEY`, `HF_TOKEN`,
-`HUGGING_FACE_HUB_TOKEN` and `CAMP_PROVIDER_API_KEY` from provider profile
-launches.
+`HUGGING_FACE_HUB_TOKEN` and `CAMP_PROVIDER_API_KEY` from launches in a
+provider profile or in a home whose `config.toml` Camp wrote.
 
 ## Launch settings
 
