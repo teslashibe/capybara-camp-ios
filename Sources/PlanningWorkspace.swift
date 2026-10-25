@@ -109,10 +109,29 @@ struct PlanningModelMenu: View {
     }
 }
 
+enum PlanningAction: Identifiable { case restart, cancel; var id: Self { self } }
+
+extension View {
+    // Asks before an action stops running or paused provider turns.
+    func planningConfirmation(_ action: Binding<PlanningAction?>, running: Int, paused: Bool,
+                              restart: @escaping () -> Void = {}, cancel: @escaping () -> Void) -> some View {
+        confirmationDialog(action.wrappedValue == .restart ? "Start a new revision?" : "Cancel planning?",
+            isPresented: Binding(get: { action.wrappedValue != nil }, set: { if !$0 { action.wrappedValue = nil } }),
+            titleVisibility: .visible, presenting: action.wrappedValue) { value in
+            if value == .restart { Button("Start new revision", role: .destructive, action: restart) }
+            else { Button("Cancel planning", role: .destructive, action: cancel) }
+            Button("Keep planning", role: .cancel) {}
+        } message: { value in
+            Text(value == .restart ? PlanningConfirmation.restartMessage(running: running, paused: paused) : PlanningConfirmation.cancelMessage(running: running, paused: paused))
+        }
+    }
+}
+
 struct PlanningCard: View {
     @ObservedObject var store: CampStore
     let planning: LocalPlanning
     let id: String
+    @State private var confirming: PlanningAction?
     var body: some View {
         if let plan = planning.ticket(id) {
             CampTaskCard(store: store, session: plan.session) {
@@ -123,8 +142,10 @@ struct PlanningCard: View {
                         Button("Open plan") { store.open(plan.session) }
                         Button("Save to Camp", systemImage: "icloud.and.arrow.up") { store.planPromotionSheet = plan.session }
                         ProjectAssignmentMenu(store:store,session:plan.session)
-                        Button("Start over") { planning.restart(id); store.open(plan.session) }
-                        Button("Cancel planning") { planning.cancel(id) }.disabled(plan.current.state == "ready" || plan.current.state == "cancelled")
+                        Button("Start new revision") {
+                            if plan.current.stopsWork { confirming = .restart } else { planning.restart(id); store.open(plan.session) }
+                        }.disabled(plan.current.editable)
+                        Button("Cancel planning") { confirming = .cancel }.disabled(!plan.current.stopsWork)
                     } label: { CampIconLabel(symbol: "ellipsis").foregroundStyle(campMuted) }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Plan actions for \(plan.title)")
                 }
@@ -150,6 +171,8 @@ struct PlanningCard: View {
                     CampCardOpenAction(title: "Open plan") { store.openPlan(plan.session) }.accessibilityLabel("Open \(plan.title)")
                 }
             }
+            .planningConfirmation($confirming, running: plan.current.runningTurns, paused: plan.current.state == "paused",
+                restart: { planning.restart(id); store.open(plan.session) }, cancel: { planning.cancel(id) })
         }
     }
 }
@@ -165,6 +188,7 @@ struct PlanningWorkspace: View {
     @State private var reviewedUnknown = false
     @State private var expandedVersions: Set<Int> = []
     @State private var focusedSlot: Int?
+    @State private var confirming: PlanningAction?
     var plan: LocalPlan? { planning.ticket(id) }
     var body: some View {
         if let plan {
@@ -183,9 +207,10 @@ struct PlanningWorkspace: View {
                             .help("Save this ticket to Camp").accessibilityLabel("Save this ticket to Camp")
                         Button {
                             if plan.current.state == "needs_review" && !reviewedUnknown { section = "History" }
-                            else { planning.restart(id, reviewedUnknown: reviewedUnknown); section = "Plans" }
+                            else if plan.current.stopsWork { confirming = .restart }
+                            else { restart() }
                         } label: { CampIconLabel(symbol: "arrow.counterclockwise") }
-                            .help("Start over and keep history").accessibilityLabel("Start planning over")
+                            .help("Start a new revision and keep history").accessibilityLabel("Start new revision").disabled(plan.current.editable)
                         Button { store.view = "Board" } label: { CampIconLabel(symbol: "xmark") }
                             .help("Back to board").accessibilityLabel("Back to board")
                     }.buttonStyle(.plain).padding(.horizontal, 22).padding(.vertical, 10)
@@ -254,8 +279,11 @@ struct PlanningWorkspace: View {
             .onChange(of: plan.current.workflow) { _, _ in focusedSlot = nil; section = "Plans" }
             .onChange(of: store.planNavigation) { _, _ in applyCardNavigation() }
             .onDisappear { saveTask?.cancel(); if planning.ticket(id)?.current.number == plan.current.number { planning.edit(id) { $0.brief = brief } } }
+            .planningConfirmation($confirming, running: plan.current.runningTurns, paused: plan.current.state == "paused",
+                restart: restart, cancel: { planning.cancel(id) })
         }
     }
+    private func restart() { planning.restart(id, reviewedUnknown: reviewedUnknown); section = "Plans" }
     private func applyCardNavigation() {
         guard let request = store.planNavigation, request.id == id else { return }
         section = request.section
@@ -411,7 +439,7 @@ struct PlanningWorkspace: View {
                     }.buttonStyle(.borderedProminent).tint(campGreen).disabled(requirement != nil)
                 }
                 if plan.current.state == "running" { Button("Pause") { planning.pause(id) } }
-                if ["running", "paused"].contains(plan.current.state) { Button("Cancel", role: .destructive) { planning.cancel(id) } }
+                if plan.current.stopsWork { Button("Cancel planning", role: .destructive) { confirming = .cancel } }
             }
             Text("CLI token totals are reported when available; the turn limit is not a hard token or cost ceiling").font(.system(size: 10)).foregroundStyle(campMuted)
         }.padding(22)

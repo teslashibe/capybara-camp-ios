@@ -77,8 +77,14 @@ import Foundation
         engine.edit(restartID) { $0.brief = "Restart test"; $0.budgetPolicy = "calls" }
         engine.start(restartID)
         try await until { engine.ticket(restartID)?.current.steps.prefix(2).allSatisfy { $0.state == "running" } == true }
+        let running = engine.ticket(restartID)!.current
+        precondition(running.stopsWork && running.runningTurns == 2, "A running plan must ask before it stops its turns")
+        precondition(PlanningConfirmation.restartMessage(running: running.runningTurns, paused: false).hasPrefix("Stops 2 running turns. This version stays in history"))
+        precondition(PlanningConfirmation.cancelMessage(running: 1, paused: true).hasPrefix("Stops 1 running turn. Finished turns stay in history"))
+        precondition(PlanningConfirmation.cancelMessage(running: 0, paused: true).hasPrefix("Ends the paused plan."))
         engine.restart(restartID)
         try await until { engine.activeCount == 0 }
+        precondition(engine.ticket(restartID)?.versions[0].stopsWork == false && engine.ticket(restartID)?.current.stopsWork == false)
         precondition(engine.ticket(restartID)?.versions.count == 2)
         precondition(engine.ticket(restartID)?.current.state == "draft")
         precondition(engine.ticket(restartID)?.current.steps.isEmpty == true)

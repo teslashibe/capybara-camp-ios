@@ -36,6 +36,21 @@ func planningStateLabel(_ state: String) -> String {
     }
 }
 
+// Confirmation copy for planning actions that stop provider work or discard
+// a draft. Each message names what stops and what is kept.
+enum PlanningConfirmation {
+    static func cancelMessage(running: Int, paused: Bool) -> String {
+        stopping(running: running, paused: paused) + ". Finished turns stay in history, and you can start a new revision later."
+    }
+    static func restartMessage(running: Int, paused: Bool) -> String {
+        stopping(running: running, paused: paused) + ". This version stays in history, and the new revision starts as a draft with the same brief."
+    }
+    private static func stopping(running: Int, paused: Bool) -> String {
+        if running > 0 { return "Stops \(running) running \(running == 1 ? "turn" : "turns")" }
+        return paused ? "Ends the paused plan" : "Stops the remaining turns"
+    }
+}
+
 struct LocalPlanner: Codable, Equatable {
     var session: CampSession
     var model: String
@@ -71,6 +86,9 @@ struct LocalPlanVersion: Codable, Equatable, Identifiable {
     var id: Int { number }
     var completedCount: Int { steps.filter { $0.state == "completed" }.count }
     var editable: Bool { state == "draft" && steps.isEmpty }
+    // Cancelling or restarting stops provider work only in these states.
+    var stopsWork: Bool { ["running", "paused"].contains(state) }
+    var runningTurns: Int { steps.filter { ["starting", "running"].contains($0.state) }.count }
 
     func prompt(for ordinal: Int) -> String {
         let intro = "Plan the following feature. Do not execute project changes. Keep the response concise, under 900 words.\n\nBrief:\n" + brief

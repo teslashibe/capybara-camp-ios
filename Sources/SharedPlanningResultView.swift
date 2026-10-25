@@ -12,6 +12,7 @@ struct SharedPlanningResultView: View {
     @State private var showingSharedImplementation = false
     @StateObject private var executionReview: SharedExecutionReview
     @State private var showingExecutionSetup = false
+    @State private var confirming: PlanningAction?
     init(store: CampStore, result: CloudPlanningResult) {
         self.store = store; self.cloud = store.cloud; self.result = result; self.sharedPlanning = store.sharedPlanning
         _implementationHistory = StateObject(wrappedValue: ImportedImplementationHistory(planning: store.sharedPlanning))
@@ -43,12 +44,14 @@ struct SharedPlanningResultView: View {
                         if result.version.state == "running" { Button("Pause") { Task { await store.sharedPlanning.act("pause", on: result) } } }
                         if result.version.state == "paused" { Button("Resume") { Task { await store.sharedPlanning.act("resume", on: result) } } }
                         if result.version.state == "draft" { Button("Start") { Task { await store.sharedPlanning.act("start", on: result) } } }
-                        if ["running", "paused", "needs_review"].contains(result.version.state) { Button("Cancel", role: .destructive) { Task { await store.sharedPlanning.act("cancel", on: result) } } }
+                        if ["running", "paused", "needs_review"].contains(result.version.state) { Button("Cancel planning", role: .destructive) { confirming = .cancel } }
                     }
                 }.disabled(store.sharedPlanning.pending(result.id))
                 if !store.sharedPlanning.error.isEmpty { Text(store.sharedPlanning.error).font(.caption).foregroundStyle(.orange) }
             }.padding(22).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .planningConfirmation($confirming, running: result.version.steps.filter { ["claimed", "started"].contains($0.state) }.count,
+            paused: result.version.state == "paused") { Task { await store.sharedPlanning.act("cancel", on: result) } }
     }
     private var header: some View {
                 HStack {
