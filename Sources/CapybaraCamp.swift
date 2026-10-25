@@ -122,6 +122,8 @@ struct QueuedPrompt: Codable, Identifiable {
 struct Transcript: Codable { let messages: [Message]; let total: Int }
 enum Stage: String, CaseIterable, Codable {
     case ready = "Ready", progress = "In progress", attention = "Needs you", done = "Done"
+    // People choose Ready or Done; In progress and Needs you follow the session.
+    static let manual: [Stage] = [.ready, .done]
     var color: Color {
         switch self { case .ready: return Color(hex: 0x91856F); case .progress: return Color(hex: 0x62816B); case .attention: return Color(hex: 0xC18549); case .done: return Color(hex: 0x77969C) }
     }
@@ -985,6 +987,8 @@ final class TranscriptWatch {
             } catch {if childrenRequestID==requestID{banner = error.localizedDescription}}
         }
     }
+    // A running turn owns the card's column until it finishes.
+    func canMoveStage(_ s: CampSession) -> Bool { !isBusy(s) }
     func move(_ id: String, _ stage: Stage) {
         guard let session = sessions.first(where: { $0.id == id }), !isBusy(session) else { return }
         if session.isPlan { planning.moveImplementation(id, stage: stage); return }
@@ -1690,7 +1694,8 @@ struct SessionCard: View {
                 if session.isCloud && store.cloudSessions[session.id]?.shared == true { Image(systemName: "person.2").font(.system(size: 9)).foregroundStyle(campMuted).help("Shared Camp session") }
                 Spacer()
                 Menu {
-                    ForEach(Stage.allCases, id: \.self) { dest in Button("Move to \(dest.rawValue)") { store.move(session.id, dest) } }
+                    StageMoveItems(store: store, session: session)
+                    Divider()
                     ProjectAssignmentMenu(store:store,session:session)
                     if store.planning.ticket(session.id) != nil { Button("Save to Camp", systemImage: "icloud.and.arrow.up") { store.planPromotionSheet = session } }
                     if !session.isCloud && !session.isSharedPlan && session.provider != "Planning" { Button("Permissions…") { store.permissionSheet = session } }
@@ -1723,7 +1728,25 @@ struct SessionCard: View {
                 ExecutionLocationButton(store:store,session:session)
             }
         }
-            .contextMenu { ForEach(Stage.allCases, id: \.self) { dest in Button("Move to \(dest.rawValue)") { store.move(session.id, dest) } } }
+            .contextMenu { StageMoveItems(store: store, session: session) }
+    }
+}
+
+// Stage choices for a session's menus: Ready and Done, the current one checked,
+// and no moves while a turn runs.
+struct StageMoveItems: View {
+    @ObservedObject var store: CampStore
+    let session: CampSession
+    var prefix = "Move to "
+    var body: some View {
+        let current = store.stage(session), locked = !store.canMoveStage(session)
+        ForEach(Stage.manual, id: \.self) { stage in
+            Button { store.move(session.id, stage) } label: {
+                if stage == current { Label(prefix + stage.rawValue, systemImage: "checkmark") } else { Text(prefix + stage.rawValue) }
+            }.disabled(locked || stage == current)
+        }
+        if locked { Text("Status updates automatically while a turn runs") }
+        else if !Stage.manual.contains(current) { Text("Now in \(current.rawValue)") }
     }
 }
 
@@ -1852,7 +1875,7 @@ struct ChatView: View {
                     chatHeader(s).padding(.horizontal, 22).padding(.vertical, 8)
                     if store.planning.ticket(s.id)?.implementation != nil { ImplementationStatusView(store: store, planning: store.planning, id: s.id) }
                     if let live = store.activityFor(s) { Text("\(live.owner) · \(live.state) · Model choice applies to the next Camp reply").font(.system(size: 11)).foregroundStyle(campGreen).padding(.bottom, 8) }
-                    HStack { Text(s.sourceLabel).font(.system(size: 10, weight: .medium)); if !s.accountID.isEmpty { Text("· author \(s.accountID.prefix(8))").font(.system(size: 10)).foregroundStyle(campMuted) }; ExecutionLocationButton(store:store,session:s); Spacer(); Menu(store.stage(s).rawValue) { ForEach(Stage.allCases, id: \.self) { stage in Button(stage.rawValue) { store.move(s.id, stage) } } }.fixedSize() }.padding(.horizontal, 22).padding(.vertical, 10)
+                    HStack { Text(s.sourceLabel).font(.system(size: 10, weight: .medium)); if !s.accountID.isEmpty { Text("· author \(s.accountID.prefix(8))").font(.system(size: 10)).foregroundStyle(campMuted) }; ExecutionLocationButton(store:store,session:s); Spacer(); Menu(store.stage(s).rawValue) { StageMoveItems(store: store, session: s, prefix: "") }.fixedSize().help("Board column").accessibilityLabel("Board column, \(store.stage(s).rawValue)") }.padding(.horizontal, 22).padding(.vertical, 10)
                     SessionContextChips(store: store, mentions: store.mentions, destination: s, transcriptStrip: true)
                       ScrollViewReader { proxy in
                         CampTranscriptViewport(padding: 25, pinned: $followLatest, followBottom: { proxy.scrollTo("bottom", anchor: .bottom) }) {
