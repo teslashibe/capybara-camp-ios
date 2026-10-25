@@ -21,6 +21,7 @@ struct SharedExecutionSetupView: View {
     @State private var catalog: PermissionCatalog?
     @State private var busy = false
     @State private var error = ""
+    @State private var confirmingWithdraw = false
     init(store: CampStore, review: SharedExecutionReview, plan: CloudPlanningResult) {
         self.store = store; self.review = review; self.plan = plan; self.planning = store.sharedPlanning; self.cloud = store.cloud
     }
@@ -35,14 +36,17 @@ struct SharedExecutionSetupView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Implementation").font(.system(size: 13, weight: .medium))
+                SharedExecutionSteps(progress: SharedExecutionProgress(requested: review.status != nil, stale: review.status?.reviewRequired == true,
+                    approvalState: review.approval?.state, isCreator: plan.creatorUserId == cloud.scope?.userId,
+                    isOwner: review.approval?.ownerUserId == cloud.scope?.userId, ownerName: review.approval.map { ownerName($0.ownerUserId) } ?? "the executor's owner"))
                 if let status = review.status {
                     if let approval = review.approval { approvalPanel(approval) }
                     else {
-                        Text(status.reviewRequired ? "This plan, executor or its permissions changed. Withdraw this review before choosing again" : "Loading the implementation review")
+                        Text(status.reviewRequired ? "This plan, executor or its permissions changed. Withdraw this request before choosing again" : "Loading the approval request")
                             .font(.system(size: 12)).foregroundStyle(campMuted)
                     }
                     HStack {
-                        Button("Withdraw review", role: .destructive) { perform { try await review.cancel() } }
+                        Button("Withdraw request", role: .destructive) { confirmingWithdraw = true }
                         Spacer()
                         if let value = review.approval {
                             if value.state == "approved" {
@@ -50,11 +54,10 @@ struct SharedExecutionSetupView: View {
                             } else if value.ownerUserId == cloud.scope?.userId {
                                 Button("Approve") { perform { try await review.approve(inspect: inspect) } }.buttonStyle(.borderedProminent).tint(campGreen)
                                     .disabled(value.execution.location == "local" && value.ownerDeviceId != cloud.credential?.actor.deviceId)
-                            } else { Text("Waiting for the executor's owner").font(.caption).foregroundStyle(campMuted) }
+                            }
                         }
                     }.disabled(pending)
                 } else if plan.creatorUserId == cloud.scope?.userId {
-                    Text("Choose who implements the approved plan").font(.system(size: 11)).foregroundStyle(campMuted)
                     Picker("Session", selection: $sessionID) {
                         Text("Choose an executor").tag("")
                         ForEach(choices) { value in Text("\(value.provider) · \(ownerName(value.ownerUserId)) · \(value.profileLabel) · \(value.title)").tag(value.id) }
@@ -79,18 +82,23 @@ struct SharedExecutionSetupView: View {
                             if !target.available { Text("This executor is not currently available").font(.caption).foregroundStyle(campMuted) }
                         } else if review.targetError.isEmpty { ProgressView().controlSize(.small) }
                         if !review.targetError.isEmpty { Text(review.targetError).font(.caption).foregroundStyle(.orange) }
-                        Button("Review implementation") {
+                        Button("Send for approval") {
                             perform { try await review.prepare(source: source, model: model, tuning: tuning, permissions: permissions) }
                         }.buttonStyle(.borderedProminent).tint(campGreen)
                             .disabled(pending || model.isEmpty || review.target?.available != true || !permissions.valid(for: source.provider) || (review.target?.location == "cloud" && review.target?.mode != "implementation"))
                     }
                     if choices.isEmpty { Text("Share an executor session in this project to continue").font(.caption).foregroundStyle(campMuted) }
-                } else { Text("The plan's creator chooses an executor, then its owner approves").font(.system(size: 12)).foregroundStyle(campMuted) }
+                }
                 if pending { ProgressView().controlSize(.small) }
                 if planning.pending(plan.id) { Text("Waiting to sync · The same request is retained across reconnects").font(.caption).foregroundStyle(campMuted) }
                 ForEach(Array(Set([error, review.error, planning.error].filter { !$0.isEmpty })).sorted(), id: \.self) { Text($0).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(.white).clipShape(RoundedRectangle(cornerRadius: 10))
-        }.task(id: targetKey) {
+        }
+        .confirmationDialog("Withdraw this approval request?", isPresented: $confirmingWithdraw, titleVisibility: .visible) {
+            Button("Withdraw request", role: .destructive) { perform { try await review.cancel() } }
+            Button("Keep request", role: .cancel) {}
+        } message: { Text(PlanningConfirmation.withdrawMessage(approved: review.approval?.state == "approved")) }
+        .task(id: targetKey) {
             catalog = nil
             await review.loadTarget(source)
             if let target = review.target, target.location == "cloud", let value = PermissionSettings(wireValues: target.permissions) { permissions = value }
@@ -127,7 +135,7 @@ struct SharedExecutionSetupView: View {
     private func ownerName(_ id: String) -> String { id == cloud.scope?.userId ? "You" : cloud.members.first { $0.userId == id }?.name ?? "Teammate" }
     private func approvalPanel(_ value: SharedExecutionApproval) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack { ProviderMark(provider: value.provider, size: 18); Text(value.state == "approved" ? "Approved · Ready to implement" : "Review implementation").font(.headline) }
+            HStack { ProviderMark(provider: value.provider, size: 18); Text(value.state == "approved" ? "Approved · Ready to implement" : "Approval request").font(.headline) }
             ModelSettingsMenu(provider: value.provider, title: "Implementation model", sessionModel: value.model, modelLabel: value.model,
                 models: [], caps: ModelOption(id: value.model, label: value.model), choice: ModelTuning(effort: value.effort, speed: value.speed), locked: true, expanded: true, selectModel: { _ in }, tune: { _, _ in })
             PlanningLocationLabel(execution: value.execution)
@@ -153,5 +161,27 @@ struct SharedExecutionSetupView: View {
     private func perform(_ operation: @escaping () async throws -> Void) {
         busy = true; error = ""
         Task { do { try await operation() } catch { self.error = error.localizedDescription }; busy = false }
+    }
+}
+
+private struct SharedExecutionSteps: View {
+    let progress: SharedExecutionProgress
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                ForEach(Array(SharedExecutionProgress.steps.enumerated()), id: \.offset) { index, title in
+                    HStack(spacing: 7) {
+                        if index < progress.step { Image(systemName: "checkmark").font(.system(size: 9)) }
+                        else { Text("\(index + 1)").font(.system(size: 10)).foregroundStyle(campMuted) }
+                        Text(title).font(.system(size: 11))
+                    }.padding(.horizontal, 10).frame(height: 26)
+                        .background(index == progress.step ? Color(hex: 0xE4E3DE) : .clear).clipShape(RoundedRectangle(cornerRadius: 6))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Step \(index + 1), \(title)")
+                        .accessibilityValue(index < progress.step ? "Complete" : index == progress.step ? "Current" : "Not started")
+                }
+            }
+            if !progress.note.isEmpty { Text(progress.note).font(.system(size: 11)).foregroundStyle(campMuted) }
+        }
     }
 }

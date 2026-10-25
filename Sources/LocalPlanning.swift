@@ -63,6 +63,9 @@ enum PlanningConfirmation {
         if restart { return "Discards this new revision. The current plan and its history stay in Camp." }
         return "Removes the title, brief and planner choices. This can't be undone."
     }
+    static func withdrawMessage(approved: Bool) -> String {
+        (approved ? "The approved implementation won't start" : "The executor's owner can no longer approve it") + ", and the plan's creator can send a new request."
+    }
     private static func stopping(running: Int, paused: Bool) -> String {
         if running > 0 { return "Stops \(running) running \(running == 1 ? "turn" : "turns")" }
         return paused ? "Ends the paused plan" : "Stops the remaining turns"
