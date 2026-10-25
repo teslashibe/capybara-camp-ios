@@ -90,6 +90,28 @@ extension CampStore {
     }
 }
 
+struct PlanningBriefEditor: View {
+    @Binding var text: String
+    var height: CGFloat = 75
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            TextEditor(text: $text).font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: height)
+                .padding(8).background(.white).clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text("Describe the change you want planned. Type @ to attach a session")
+                            .font(.system(size: 13)).foregroundStyle(campMuted).padding(.horizontal, 13).padding(.vertical, 8)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .accessibilityLabel("Planning brief").accessibilityHint("Describe the change you want planned")
+            if let size = planningBriefSize(text) {
+                Text(size).font(.system(size: 10)).foregroundStyle(text.utf8.count > 8192 ? .orange : campMuted)
+            }
+        }
+    }
+}
+
 struct PlanningModelMenu: View {
     @ObservedObject var store: CampStore
     let id: String
@@ -216,9 +238,8 @@ struct PlanningWorkspace: View {
                     }.buttonStyle(.plain).padding(.horizontal, 22).padding(.vertical, 10)
                     if plan.current.editable {
                         VStack(alignment: .leading, spacing: 10) {
-                            TextEditor(text: $brief).font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: 75)
-                                .padding(8).background(.white).clipShape(RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Planning brief")
-                            SessionContextComposer(store: store, mentions: store.mentions, destination: plan.session)
+                            PlanningBriefEditor(text: $brief)
+                            SessionContextComposer(store: store, mentions: store.mentions, destination: plan.session, text: $brief)
                             Picker("Planning mode", selection: Binding(get: { plan.current.workflow }, set: { store.setPlanMode(id, mode: $0) })) {
                                 ForEach(PlanningMode.allCases, id: \.self) { Text($0.title).tag($0) }
                             }.frame(maxWidth: 300)

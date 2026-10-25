@@ -190,9 +190,9 @@ struct SharedPlanningWorkspace: View {
                         Button { store.view = "Board" } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }.buttonStyle(.plain).help("Back to board").accessibilityLabel("Back to board")
                     }
                     TextField("Plan title", text: Binding(get: { planning.draft(id)?.input.title ?? "" }, set: { value in planning.edit(id) { $0.title = String(value.prefix(120)) } })).accessibilityLabel("Plan title").disabled(planning.pending(id) || draft.restartPlanID != nil)
-                    TextEditor(text: Binding(get: { planning.draft(id)?.input.brief ?? "" }, set: { value in planning.edit(id) { $0.brief = value } }))
-                        .font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: 90).padding(8).background(.white).clipShape(RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Planning brief").disabled(planning.pending(id))
-                    if let destination = store.selected { SessionContextComposer(store: store, mentions: store.mentions, destination: destination).disabled(planning.pending(id)) }
+                    let brief = Binding(get: { planning.draft(id)?.input.brief ?? "" }, set: { value in planning.edit(id) { $0.brief = value } })
+                    PlanningBriefEditor(text: brief, height: 90).disabled(planning.pending(id))
+                    if let destination = store.selected { SessionContextComposer(store: store, mentions: store.mentions, destination: destination, text: brief).disabled(planning.pending(id)) }
                     if let quotes = draft.quotedSources, !quotes.isEmpty {
                         ScrollView(.horizontal) {
                             HStack {

@@ -36,6 +36,13 @@ func planningStateLabel(_ state: String) -> String {
     }
 }
 
+// The brief's size once it nears the 8 KB limit both planners enforce.
+func planningBriefSize(_ text: String) -> String? {
+    let bytes = text.utf8.count
+    guard bytes >= 7 * 1024 else { return nil }
+    return "\((Double(bytes) / 1024).formatted(.number.precision(.fractionLength(1)))) of 8 KB"
+}
+
 // Confirmation copy for planning actions that stop provider work or discard
 // a draft. Each message names what stops and what is kept.
 enum PlanningConfirmation {

@@ -7,6 +7,14 @@ import Foundation
         precondition(sessionMentionQuery("email@example.com") == nil)
         precondition(sessionMentionQuery("@already finished") == nil)
         precondition(sessionMentionQuery("@" + String(repeating: "a", count: 81)) == nil)
+        // A planning brief drops the @query once its session is attached, like the chat draft.
+        precondition(removingSessionMention("Plan the login fix with @nav") == "Plan the login fix with ")
+        precondition(removingSessionMention("Plan the login fix with @") == "Plan the login fix with ")
+        precondition(removingSessionMention("Ask @nav about it") == "Ask @nav about it")
+        precondition(removingSessionMention("No mention") == "No mention")
+        precondition(planningBriefSize(String(repeating: "x", count: 7000)) == nil)
+        precondition(planningBriefSize(String(repeating: "x", count: 7 * 1024)) == 7.0.formatted(.number.precision(.fractionLength(1))) + " of 8 KB")
+        precondition(planningBriefSize(String(repeating: "x", count: 8704)) == 8.5.formatted(.number.precision(.fractionLength(1))) + " of 8 KB")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("camp-context-tests-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let historyRef=CloudSourceRef(sessionId:UUID().uuidString,transcriptRevision:3,permissionRevision:1,messageIds:["cited"])

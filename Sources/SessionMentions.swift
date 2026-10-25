@@ -296,19 +296,31 @@ struct SessionContextComposer: View {
     @ObservedObject var store: CampStore
     @ObservedObject var mentions: SessionMentions
     let destination: CampSession
+    // The text where typing @ opens the picker, such as a planning brief.
+    // Without one, the chat composer's draft is watched.
+    var text: Binding<String>? = nil
     @State private var picking = false
     @State private var initialQuery = ""
     var body: some View {
         HStack(spacing: 8) {
             Button { initialQuery = ""; picking = true } label: { Image(systemName: "at").frame(width: 28, height: 28) }
                 .buttonStyle(.plain).help("Attach a session as context").accessibilityLabel("Attach session context")
-                .popover(isPresented: $picking) { SessionContextPicker(store: store, destination: destination, query: initialQuery) { picking = false } }
+                .popover(isPresented: $picking) {
+                    SessionContextPicker(store: store, destination: destination, query: initialQuery,
+                        attached: text.map { text -> () -> Void in { text.wrappedValue = removingSessionMention(text.wrappedValue) } }) { picking = false }
+                }
             SessionContextChips(store: store, mentions: mentions, destination: destination, showPlaceholder: true)
         }
-        .onChange(of: store.draft) { _, text in
-            if !picking, let query = sessionMentionQuery(text) { initialQuery = query; picking = true }
+        .onChange(of: text?.wrappedValue ?? store.draft) { _, value in
+            if !picking, let query = sessionMentionQuery(value) { initialQuery = query; picking = true }
         }
     }
+}
+
+// Drops the "@query" that opened the picker once its session is attached.
+func removingSessionMention(_ text: String) -> String {
+    guard let at = text.lastIndex(of: "@"), !text[text.index(after: at)...].contains(where: \.isWhitespace) else { return text }
+    return String(text[..<at])
 }
 
 func sessionMentionQuery(_ text: String) -> String? {
@@ -419,7 +431,7 @@ struct SessionContextPicker: View {
                                 let reference = try store.makeReference(selected, preview: preview, range: start...end)
                                 try store.mentions.add(reference, to: destination.id)
                                 if let attached { attached() }
-                                else if let at = store.draft.lastIndex(of: "@"), !store.draft[store.draft.index(after: at)...].contains(where: \.isWhitespace) { store.draft = String(store.draft[..<at]) }
+                                else { store.draft = removingSessionMention(store.draft) }
                                 close()
                             } catch { self.error = error.localizedDescription }
                         }.buttonStyle(.borderedProminent).tint(campGreen).disabled(start > end || end - start >= 120)
