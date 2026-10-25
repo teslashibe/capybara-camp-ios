@@ -1,13 +1,46 @@
 import Foundation
 import SwiftUI
 
-struct TransferChange: Codable, Identifiable, Sendable {
+struct TransferChange: Codable, Equatable, Identifiable, Sendable {
     var path: String; var kind: String; var excluded: String?
     var id: String { path }
+    /// The change kind, or why the file cannot move, in plain words.
+    var detail: String { Self.label(excluded ?? kind) }
+    /// Plain labels for the helper's change kinds and exclusion reasons.
+    static func label(_ value: String) -> String {
+        switch value {
+        case "added": return "Added"
+        case "modified": return "Modified"
+        case "deleted": return "Deleted"
+        case "credentials or provider data": return "Credentials or provider data"
+        case "policy": return "May contain credentials"
+        case "unsupported path": return "Unsupported file name"
+        case "unsupported file", "unsupported": return "Unsupported file type"
+        case "symlink": return "Symbolic link"
+        case "hardlink": return "Hard link"
+        case "unchanged": return "No changes"
+        default:
+            let words = value.replacingOccurrences(of: "_", with: " ")
+            return words.prefix(1).uppercased() + words.dropFirst()
+        }
+    }
 }
-struct TransferChanges: Codable, Sendable {
+struct TransferChanges: Codable, Equatable, Sendable {
     var baseCommit: String; var branch: String; var files: [TransferChange]
     var remoteBaseCommit: String? = nil
+    static let selectionLimit = 256
+    static let limitHint = "Select no more than 256 files"
+    /// Files that can be selected. Excluded files never move.
+    var eligiblePaths: [String] { files.compactMap { $0.excluded == nil ? $0.path : nil } }
+    /// Why the selected changes cannot be reviewed yet. Empty when they can.
+    func reviewHints(selected: Int, hasInput: Bool, historySynced: Bool) -> [String] {
+        var hints: [String] = []
+        if !hasInput { hints.append("Go back and choose the cloud account and repository again") }
+        else if remoteBaseCommit == nil { hints.append("Go back and choose the repository again so Camp can find the last shared commit") }
+        if !historySynced { hints.append("Finish syncing this history before reviewing the move") }
+        if selected > Self.selectionLimit { hints.append(Self.limitHint) }
+        return hints
+    }
 }
 struct TransferCapture: Codable, Sendable {
     struct CommitSummary: Codable, Sendable {
@@ -23,7 +56,10 @@ struct TransferCapture: Codable, Sendable {
         var path: String; var bytes: Int; var deleted: Bool; var beforeSha256: String?; var sha256: String?
         var id: String { path }
     }
-    struct Exclusion: Codable, Identifiable, Sendable { var path: String; var reason: String; var id: String { path } }
+    struct Exclusion: Codable, Identifiable, Sendable {
+        var path: String; var reason: String; var id: String { path }
+        var label: String { TransferChange.label(reason) }
+    }
     var payload: Data?; var payloadSha256: String; var reviewSha256: String
     var baseCommit: String; var branch: String; var files: [File]; var excluded: [Exclusion]
     var history:LocalHistoryBinding? = nil
@@ -51,6 +87,8 @@ struct TransferReviewJob: Codable, Sendable {
     var transfer: CloudTransfer?; var workspace: CloudWorkspace?; var handoff: CloudHandoff?
     var commitRevision: Int64?; var permissions: [String:String]?; var approved: Bool?
     var resumePhase: String?; var failure: String?
+    /// The blocked failure cannot clear for this reviewed package, so retrying repeats it.
+    var needsNewReview: Bool?
 }
 
 extension TransferCapture {
@@ -146,6 +184,15 @@ extension TransferCapture {
         default:error=failure.localizedDescription
         }
     }
+    /// A changed session, workspace or source hold, or a request the server refused,
+    /// fails the same way on every retry. Only a fresh review can get past it.
+    static func needsNewReview(_ failure:Error)->Bool {
+        switch failure {
+        case CampCloudError.server(let code,_):return [400,403,404,409,422].contains(code)
+        case is CampError:return true
+        default:return false
+        }
+    }
     func inspect(_ local:CampSession,repository:String="",ref:String="") async {
         guard !working,let c=connection else{return};working=true
         changes=nil;inspectionID=nil
@@ -229,7 +276,7 @@ extension TransferCapture {
     func retry() {
         Task {await mutate {j,c in
             guard j.phase=="blocked",let phase=j.resumePhase else{return}
-            var j=j;j.phase=phase;j.resumePhase=nil;j.failure=nil;try await self.save(j,c)
+            var j=j;j.phase=phase;j.resumePhase=nil;j.failure=nil;j.needsNewReview=nil;try await self.save(j,c)
         }}
     }
     private func mutate(_ operation:(TransferReviewJob,Connection)async throws->Void) async {
@@ -254,7 +301,7 @@ extension TransferCapture {
                         if case CampCloudError.server(let code,_) = error {fatal=[400,401,403,404,409,422].contains(code)}
                         else {fatal = !(error is URLError)}
                         if fatal,var value=self.job,value.phase != "blocked" {
-                            value.resumePhase=value.phase;value.phase="blocked";value.failure=self.error
+                            value.resumePhase=value.phase;value.phase="blocked";value.failure=self.error;value.needsNewReview=Self.needsNewReview(error)
                             do{try await self.save(value,c)}catch{self.fail(error,c)}
                         }
                     }

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct ReturnTransferView: View {
     @ObservedObject var store: CampStore
@@ -47,6 +48,8 @@ struct ReturnTransferView: View {
         }
         .onChange(of:sources.map(\.id)) { _, ids in if !ids.contains(sourceID) { sourceID = ids.first ?? "" } }
         .onChange(of:transfer.handoff?.id) { _, _ in contextApproved = false; executionApproved = false }
+        // Every selectable change starts selected; a new inspection starts over.
+        .onChange(of:transfer.changes,initial:true) { _, changes in selected = Set(changes?.eligiblePaths ?? []) }
         .popover(isPresented:Binding(get:{previewPath != nil},set:{if !$0 {previewPath = nil;previewText = ""}})) {
             VStack(alignment:.leading,spacing:10) {
                 Text(previewPath ?? "Captured file").font(.headline)
@@ -72,10 +75,11 @@ struct ReturnTransferView: View {
             if let changes = transfer.changes {
                 Text("Pinned Git revision · \(changes.baseCommit.prefix(12))").font(.system(size:11,design:.monospaced))
                 if changes.files.isEmpty { Text("No working-tree changes").font(.caption).foregroundStyle(campMuted) }
+                TransferSelectAllToggle(paths:changes.eligiblePaths,selected:$selected)
                 LazyVStack(alignment:.leading,spacing:10) {
                     ForEach(changes.files) { file in
                         Toggle(isOn:Binding(get:{selected.contains(file.path)},set:{if $0 {selected.insert(file.path)} else {selected.remove(file.path)}})) {
-                            HStack { Text(file.path).lineLimit(2); Spacer(); Text(file.excluded ?? file.kind).foregroundStyle(campMuted) }
+                            HStack { Text(file.path).lineLimit(2); Spacer(); Text(file.detail).foregroundStyle(campMuted) }
                         }.disabled(file.excluded != nil).font(.caption)
                     }
                 }
@@ -102,7 +106,7 @@ struct ReturnTransferView: View {
                 }
                 if !review.excluded.isEmpty {
                     DisclosureGroup("Excluded · \(review.excluded.count) files") {
-                        ForEach(review.excluded) { Text("\($0.path) · \($0.reason)").font(.caption) }
+                        ForEach(review.excluded) { Text("\($0.path) · \($0.label)").font(.caption) }
                     }
                 }
                 Picker("\(session.provider) profile",selection:$sourceID) {
@@ -123,6 +127,7 @@ struct ReturnTransferView: View {
         case "confirm":
             if let review = transfer.handoff?.transfer?.attachmentReview { TransferAttachmentReviewView(review: review) }
             Label("Source verified",systemImage:"checkmark").font(.caption)
+            if let path = transfer.checkoutPath { TransferCheckoutLocation(path:path) }
             Text("Continues with imported context · The provider’s hidden runtime state is not transferred").font(.caption).foregroundStyle(campMuted)
             Toggle("Continue using the imported conversation history",isOn:$contextApproved)
             if transfer.handoff?.destination.target.purpose == "implementation" {
@@ -139,8 +144,28 @@ struct ReturnTransferView: View {
         case "complete":
             Label("Runs on This Mac",systemImage:"checkmark.circle").foregroundStyle(campGreen)
             Text("Continue from this ticket · The original history stays attached").font(.caption).foregroundStyle(campMuted)
+            if let path = transfer.checkoutPath { TransferCheckoutLocation(path:path) }
             Button("Done") { Task { await transfer.reset(); selected = []; contextApproved = false; executionApproved = false } }.disabled(transfer.working)
         default: EmptyView()
+        }
+    }
+}
+
+/// Where the restored files live on this Mac, with ways to open the folder.
+struct TransferCheckoutLocation: View {
+    let path: String
+    var body: some View {
+        VStack(alignment:.leading,spacing:6) {
+            Text("Local checkout").font(.system(size:12,weight:.medium))
+            Text(abbreviatedHome(path)).font(.system(size:11,design:.monospaced)).lineLimit(1).truncationMode(.middle)
+                .textSelection(.enabled).help(path)
+            HStack {
+                Button("Show in Finder",systemImage:"folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)]) }
+                Button("Open in Terminal",systemImage:"terminal") {
+                    guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.apple.Terminal") else { return }
+                    NSWorkspace.shared.open([URL(fileURLWithPath:path,isDirectory:true)],withApplicationAt:terminal,configuration:NSWorkspace.OpenConfiguration())
+                }
+            }.font(.caption)
         }
     }
 }

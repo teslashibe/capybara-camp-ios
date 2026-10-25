@@ -39,6 +39,11 @@ import SwiftUI
         }
     }
     var sessionID: String? { completed?.session.id ?? handoff?.destination.session.id ?? destination?.session.id ?? export?.session.id }
+    /// The separate checkout on this Mac, once it exists. The returned session runs there.
+    var checkoutPath: String? {
+        let local = handoff?.destination ?? destination
+        return completed?.installation.receipt.destination ?? local?.installation?.receipt.destination ?? local?.checkout?.destination
+    }
     var phase: String {
         if completed != nil { return "complete" }
         if let handoff { return handoff.cancelling && handoff.phase != "cancelled" ? "cancelling" : handoff.phase }

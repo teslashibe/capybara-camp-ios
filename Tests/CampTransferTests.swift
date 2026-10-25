@@ -5,7 +5,33 @@ import Foundation
         for _ in 0..<1000 {if await body(){return};try? await Task.sleep(for:.milliseconds(5))}
         preconditionFailure(label)
     }
+    @MainActor static func selection() {
+        let changes=TransferChanges(baseCommit:String(repeating:"a",count:40),branch:"main",files:[
+            .init(path:"a.swift",kind:"modified"),.init(path:".env",kind:"added",excluded:"credentials or provider data"),
+            .init(path:"b.swift",kind:"deleted"),.init(path:"link",kind:"added",excluded:"unsupported file")],remoteBaseCommit:String(repeating:"c",count:40))
+        precondition(changes.eligiblePaths==["a.swift","b.swift"],"Excluded files were selectable")
+        precondition(changes.files.map(\.detail)==["Modified","Credentials or provider data","Deleted","Unsupported file type"])
+        for (raw,label) in [("policy","May contain credentials"),("symlink","Symbolic link"),("hardlink","Hard link"),("unsupported","Unsupported file type"),("unchanged","No changes"),("unsupported path","Unsupported file name"),("revision_conflict","Revision conflict")] {
+            precondition(TransferChange.label(raw)==label,"Raw reason reached the review: \(raw)")
+        }
+        precondition(TransferCapture.Exclusion(path:"x",reason:"policy").label=="May contain credentials")
+        precondition(changes.reviewHints(selected:2,hasInput:true,historySynced:true).isEmpty)
+        precondition(changes.reviewHints(selected:0,hasInput:true,historySynced:true).isEmpty,"An empty selection is a choice, not a blocker")
+        precondition(changes.reviewHints(selected:257,hasInput:true,historySynced:true)==[TransferChanges.limitHint])
+        precondition(changes.reviewHints(selected:2,hasInput:true,historySynced:false)==["Finish syncing this history before reviewing the move"])
+        precondition(changes.reviewHints(selected:2,hasInput:false,historySynced:true)==["Go back and choose the cloud account and repository again"],"Missing input disabled review silently")
+        var unresolved=changes;unresolved.remoteBaseCommit=nil
+        precondition(unresolved.reviewHints(selected:2,hasInput:true,historySynced:true)==["Go back and choose the repository again so Camp can find the last shared commit"],"Missing ancestor disabled review silently")
+        precondition(TransferSelectAllToggle.label(1)=="1 change" && TransferSelectAllToggle.label(3)=="All 3 changes")
+        precondition(TransferReviewView.reviewedCount(0)=="No local changes will move" && TransferReviewView.reviewedCount(1)=="1 reviewed project change" && TransferReviewView.reviewedCount(2)=="2 reviewed project changes")
+        precondition(TransferReviewView.noChangesMessage(1).hasSuffix("1 uncommitted change stays on this Mac") && TransferReviewView.noChangesMessage(4).hasSuffix("4 uncommitted changes stay on this Mac"))
+        for code in [400,403,404,409,422] {precondition(CampTransfer.needsNewReview(CampCloudError.server(code,"x")),"\(code) offered a retry that repeats it")}
+        precondition(CampTransfer.needsNewReview(CampError.message("The source hold ended. Cancel this transfer and review it again")))
+        precondition(!CampTransfer.needsNewReview(CampCloudError.server(401,"x")),"Signing in again must be able to resume")
+        precondition(!CampTransfer.needsNewReview(URLError(.networkConnectionLost)) && !CampTransfer.needsNewReview(CampCloudError.invalidResponse))
+    }
     @MainActor static func main()async throws {
+        selection()
         let root=FileManager.default.temporaryDirectory.appendingPathComponent("camp-transfer-"+UUID().uuidString)
         defer{try? FileManager.default.removeItem(at:root)}
         let scope=CloudScope(origin:"https://fixture.example",userId:UUID().uuidString,campId:UUID().uuidString)
@@ -79,6 +105,7 @@ import Foundation
             await source.endHold(ended)
             await until("Ended source hold stayed verified during permission review"){review.job?.phase=="blocked"}
             precondition(review.error.contains("source hold ended") && review.job?.handoff?.commitNonce==nil)
+            precondition(review.job?.needsNewReview==true,"An ended hold offered a retry that repeats it")
             await review.confirm(permissions:PermissionSettings(),approved:false)
             precondition(review.job?.phase=="blocked","An ended hold accepted confirmation")
             await review.cancel();await until("Ended hold could not be cancelled"){review.job?.phase=="cancelled"}
@@ -88,8 +115,10 @@ import Foundation
         let blocked=setup("blocked",reject)
         await blocked.capture(local,session:session,input:input,paths:[],history:history);await blocked.prepare()
         await until("Rejected transfer did not pause"){blocked.job?.phase=="blocked"}
+        precondition(blocked.job?.needsNewReview==true,"A conflict offered a retry instead of a new review")
         let original=await reject.counts();try await Task.sleep(for:.milliseconds(100));let later=await reject.counts();precondition(later==original)
         blocked.retry();await until("Explicit retry did not recover"){blocked.job?.phase=="ready"}
+        precondition(blocked.job?.needsNewReview==nil,"A resumed transfer kept its old failure")
         await blocked.cancel();await until("Cancellation did not finish"){blocked.job?.phase=="cancelled"}
         blocked.attach(scope:nil,credential:nil,transport:nil)
         let lost=TransferFixture(session);await lost.configure(lose:true)
@@ -127,6 +156,6 @@ import Foundation
         await unbound.capture(local,session:session,input:input,paths:[],history:staleHistory)
         precondition(unbound.job==nil && !unbound.error.isEmpty,"Capture accepted another cloud history revision")
         unbound.attach(scope:nil,credential:nil,transport:nil)
-        print("PASS: native transfer capture, claimed source, commit, rejection, lost-response restart, durable cancellation and source ownership")
+        print("PASS: native transfer selection, capture, claimed source, commit, rejection, lost-response restart, durable cancellation and source ownership")
     }
 }

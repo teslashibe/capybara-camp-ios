@@ -16,6 +16,8 @@ struct TransferReviewView: View {
     @State private var approved = false
     @State private var previewPath: String?
     @State private var previewText = ""
+    @State private var confirmNoChanges = false
+    @State private var reviewAgain = false
     private var job: TransferReviewJob? { transfer.job?.session.id==session.id ? transfer.job : nil }
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
@@ -32,7 +34,7 @@ struct TransferReviewView: View {
                 }
                 Text("Pinned Git revision · \(job.capture.baseCommit.prefix(12))").font(.system(size:11,design:.monospaced))
                 if let commits=job.capture.commits { TransferCommitSummaryView(commits:commits) }
-                Text("\(job.capture.files.count) reviewed project changes").font(.system(size:12,weight:.medium))
+                Text(Self.reviewedCount(job.capture.files.count)).font(.system(size:12,weight:.medium))
                 ForEach(job.capture.files) { file in
                     HStack { Image(systemName:file.deleted ? "minus.circle" : "doc.text");Text(file.path).lineLimit(2);Spacer();Text(file.deleted ? "Deleted" : ByteCountFormatter.string(fromByteCount:Int64(file.bytes),countStyle:.file)).foregroundStyle(campMuted)
                         Button {previewText="Reading captured file";previewPath=file.path} label:{Image(systemName:"doc.text.magnifyingglass")}
@@ -41,7 +43,7 @@ struct TransferReviewView: View {
                 }
                 if !job.capture.excluded.isEmpty {
                     DisclosureGroup("Excluded · \(job.capture.excluded.count) files") {
-                        ForEach(job.capture.excluded) { file in Text("\(file.path) · \(file.reason)").font(.caption).foregroundStyle(campMuted) }
+                        ForEach(job.capture.excluded) { file in Text("\(file.path) · \(file.label)").font(.caption).foregroundStyle(campMuted) }
                     }
                 }
                 Picker("Continue with",selection:.constant("Imported context")) {
@@ -59,13 +61,16 @@ struct TransferReviewView: View {
                     Text("Cloud preparation verifies access through your selected GitHub account").font(.caption).foregroundStyle(campMuted)
                 }
                 if changes.files.isEmpty { Text("No working-tree changes").font(.caption).foregroundStyle(campMuted) }
+                let eligible=changes.eligiblePaths
+                let hints=changes.reviewHints(selected:selected.count,hasInput:input != nil,historySynced:history?.valid==true)
+                TransferSelectAllToggle(paths:eligible,selected:$selected)
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:8) {
                         ForEach(changes.files) { file in
                             HStack {
                                 Toggle(isOn:Binding(get:{selected.contains(file.path)},set:{enabled in if enabled {selected.insert(file.path)} else {selected.remove(file.path)}})) {Text(file.path).lineLimit(2)}
                                     .disabled(file.excluded != nil)
-                                Spacer();Text(file.excluded ?? file.kind).foregroundStyle(campMuted)
+                                Spacer();Text(file.detail).foregroundStyle(campMuted)
                             }.font(.caption)
                         }
                     }
@@ -75,19 +80,28 @@ struct TransferReviewView: View {
                     Button(action:back){Label("Back",systemImage:"chevron.left")}
                     Spacer()
                     Button("Review selected changes") {
-                        guard let input else{return}
-                        Task {await transfer.capture(local,session:session,input:input,paths:selected.sorted(),history:history,ancestor:changes.remoteBaseCommit,expectedHead:changes.baseCommit)}
-                    }.buttonStyle(.borderedProminent).disabled(input==nil || transfer.working || busy || selected.count>256 || history?.valid != true || changes.remoteBaseCommit==nil)
+                        // Nothing selected leaves every edit on this Mac; make that a choice.
+                        if selected.isEmpty && !eligible.isEmpty {confirmNoChanges=true} else {capture(changes)}
+                    }.buttonStyle(.borderedProminent).disabled(transfer.working || busy || !hints.isEmpty)
+                        .confirmationDialog("Leave all local changes on this Mac?",isPresented:$confirmNoChanges,titleVisibility:.visible) {
+                            Button("Continue without changes"){capture(changes)}
+                            Button("Cancel",role:.cancel){}
+                        } message: {Text(Self.noChangesMessage(eligible.count))}
                 }
-                if selected.count>256 {CampErrorText("Select no more than 256 files", size: 11)}
-                if history?.valid != true {Text("Finish syncing this history before reviewing the move").font(.caption).foregroundStyle(campMuted)}
+                if selected.isEmpty && !eligible.isEmpty {Text("No local changes will move").font(.caption).foregroundStyle(campMuted)}
+                ForEach(hints,id:\.self) {hint in
+                    if hint==TransferChanges.limitHint {CampErrorText(hint, size: 11)} else {Text(hint).font(.caption).foregroundStyle(campMuted)}
+                }
             } else if transfer.working { ProgressView("Reading project changes") }
             if !transfer.error.isEmpty {
                 CampErrorText(transfer.error, size: 11)
                 if job==nil {Button(action:back){Label("Back",systemImage:"chevron.left")}}
-                Button("Retry") {
-                    if job==nil {Task{await transfer.inspect(local,repository:repositoryName,ref:input?.ref ?? "")}} else {transfer.retry()}
-                }.disabled(transfer.working)
+                // Retrying a failure that needs a new review repeats it; the phase offers that instead.
+                if job?.phase != "blocked" || job?.needsNewReview != true {
+                    Button("Retry") {
+                        if job==nil {Task{await transfer.inspect(local,repository:repositoryName,ref:input?.ref ?? "")}} else {transfer.retry()}
+                    }.disabled(transfer.working)
+                }
             }
         }
         .task {
@@ -95,6 +109,10 @@ struct TransferReviewView: View {
             if let job,["complete","cancelled"].contains(job.phase) {await transfer.resetReview()}
             if job==nil {await transfer.inspect(local,repository:repositoryName,ref:input?.ref ?? "")}
         }
+        // Every selectable change starts selected; a new inspection starts over.
+        .onChange(of:transfer.changes,initial:true) {_,changes in selected=Set(changes?.eligiblePaths ?? [])}
+        // Cancel and review again waits for the cancellation to settle before reading the files.
+        .onChange(of:reviewAgain && job?.phase=="cancelled" && !transfer.working) {_,ready in if ready {startOver()}}
         .popover(isPresented:Binding(get:{previewPath != nil},set:{if !$0 {previewPath=nil;previewText=""}})) {
             VStack(alignment:.leading,spacing:10) {
                 Text(previewPath ?? "Captured file").font(.headline)
@@ -124,13 +142,13 @@ struct TransferReviewView: View {
         case "preparing":
             ProgressView("Preparing the cloud workspace");cancelButton
         case "ready":
-            Text("The destination is ready. Verify that the source has stopped before moving.").font(.caption)
-            HStack {cancelButton;Spacer();Button("Verify source"){Task{await transfer.hold()}}.buttonStyle(.borderedProminent).disabled(busy || transfer.working)}
+            Text("Cloud is ready · Pause the session on this Mac and check its files").font(.caption)
+            HStack {cancelButton;Spacer();Button("Pause and check"){Task{await transfer.hold()}}.buttonStyle(.borderedProminent).disabled(busy || transfer.working)}
         case "holding":
-            ProgressView("Waiting for the source Mac to verify its files");cancelButton
+            ProgressView("Checking files on this Mac");cancelButton
         case "confirm":
             if let review = job.transfer?.attachmentReview { TransferAttachmentReviewView(review: review) }
-            Label("Source verified",systemImage:"checkmark").font(.caption)
+            Label("Paused on this Mac · Files match the review",systemImage:"checkmark").font(.caption)
             if job.input.purpose=="implementation" {
                 PermissionFields(provider:local.provider,catalog:catalog,selection:permissions)
                 Toggle("Allow this cloud session to use project tools with these permissions",isOn:$approved)
@@ -139,13 +157,52 @@ struct TransferReviewView: View {
         case "committing":
             ProgressView("Confirming the move to cloud");cancelButton
         case "cancelling":ProgressView("Cancelling the transfer")
-        case "blocked":cancelButton
+        case "blocked":
+            if job.needsNewReview==true {
+                Button(transfer.cancelling ? "Cancelling…" : "Cancel and review again"){reviewAgain=true;Task{await transfer.cancel()}}
+                    .buttonStyle(.borderedProminent).disabled(transfer.cancelling)
+            } else {cancelButton}
         case "complete":Label("Runs in Cloud",systemImage:"checkmark.circle").foregroundStyle(campGreen)
-        case "cancelled":Label("Transfer cancelled · The source was kept",systemImage:"checkmark")
+        case "cancelled":
+            Label("Transfer cancelled · The session stays on this Mac",systemImage:"checkmark")
+            Button("Review again",action:startOver).disabled(transfer.working)
         default:EmptyView()
         }
     }
     private var cancelButton:some View {Button(transfer.cancelling ? "Cancelling…" : "Cancel transfer"){Task{await transfer.cancel()}}.disabled(transfer.cancelling)}
+    private func capture(_ changes:TransferChanges) {
+        guard let input else{return}
+        Task {await transfer.capture(local,session:session,input:input,paths:selected.sorted(),history:history,ancestor:changes.remoteBaseCommit,expectedHead:changes.baseCommit)}
+    }
+    /// Drop the finished review and read the project again, back at file selection.
+    private func startOver() {
+        reviewAgain=false
+        Task {await transfer.resetReview();await transfer.inspect(local,repository:repositoryName,ref:input?.ref ?? "")}
+    }
+    static func reviewedCount(_ count:Int)->String {
+        count==0 ? "No local changes will move" : "\(count) reviewed project \(count==1 ? "change" : "changes")"
+    }
+    static func noChangesMessage(_ count:Int)->String {
+        "No files are selected, so the cloud session starts from your last commit and your \(count) uncommitted \(count==1 ? "change stays" : "changes stay") on this Mac"
+    }
+}
+
+/// One checkbox for every selectable change. It shows a mixed state while only some are selected.
+struct TransferSelectAllToggle: View {
+    let paths: [String]
+    @Binding var selected: Set<String>
+    var body: some View {
+        if !paths.isEmpty {
+            HStack {
+                Toggle(sources:paths.map {path in Binding(get:{selected.contains(path)},set:{if $0 {selected.insert(path)} else {selected.remove(path)}})},isOn:\.self) {
+                    Text(Self.label(paths.count))
+                }
+                Spacer()
+                Text("\(selected.count) selected").foregroundStyle(campMuted)
+            }.font(.caption)
+        }
+    }
+    static func label(_ count:Int)->String {count==1 ? "1 change" : "All \(count) changes"}
 }
 
 struct TransferCommitSummaryView: View {

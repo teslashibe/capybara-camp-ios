@@ -53,6 +53,7 @@ import Foundation
                     if screen.phase == "confirm" { break }
                 }
                 precondition(screen.phase == "confirm",screen.error)
+                precondition(screen.checkoutPath?.hasPrefix("/fixture/workspace-") == true,"The final review hid where the files are restored")
                 let before = await fixture.transport.counts()
                 precondition(before.2 == 0,"Reopening implicitly approved execution")
                 if scenario == "cancel" {
@@ -72,6 +73,7 @@ import Foundation
                     await screen.confirm(contextApproved:true,executionApproved:true,permissions:permissions)
                     for _ in 0..<10 { await screen.advance();if screen.phase == "complete" { break } }
                     precondition(screen.phase == "complete" && screen.completed?.session.id == fixture.session.id,screen.error)
+                    precondition(screen.checkoutPath != nil && screen.checkoutPath == screen.completed?.nativeSession.cwd,"The finished move hid the checkout it runs in")
                     // Confirm and commit verify the saved receipt; they do not
                     // reinstall from an export that may already have expired.
                     let installs = await fixture.bridge.counts().1
@@ -83,7 +85,7 @@ import Foundation
                         let counts = await fixture.transport.counts();precondition(counts.2 == 1,"Delivery retry repeated the handoff")
                     }
                     await screen.reset()
-                    precondition(screen.phase == "none",screen.error)
+                    precondition(screen.phase == "none" && screen.checkoutPath == nil,screen.error)
                     let saved = try await fixture.cache.localContinuation(sessionID:fixture.session.id,executionEpoch:3,scope:fixture.scope,expectedEpoch:fixture.epoch)
                     precondition(saved != nil,"Reset discarded the adopted history binding")
                 }

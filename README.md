@@ -238,8 +238,10 @@ login expiry and usage limits remain under the provider's control.
 Open **Run on** from the card or chat. Review the private transcript copy,
 provider account, GitHub identity, project repository and pinned revision.
 For a local session, open **Run on → Cloud**, choose the destination provider
-account and GitHub repository, then choose **Review move**. Select the working
-files to include, inspect the captured contents and exclusions, and choose
+account and GitHub repository, then choose **Review move**. Every working file
+that can move starts selected; clear the ones to keep on this Mac. Moving with
+none selected asks first, because the cloud session then starts from the last
+commit. Inspect the captured contents and exclusions, and choose
 **Prepare Cloud**. The review pins the current local Git commit. That commit
 must already be available in the selected remote repository.
 
@@ -248,8 +250,10 @@ The capture binds their content revisions to the imported cloud revision and
 shows the subagent count. The source checks that same history before the final
 move, so an edit after review requires a fresh copy and review.
 
-Once the destination is ready, choose **Verify source** on the original Mac.
+Once the cloud is ready, choose **Pause and check** on the original Mac.
 Camp checks that the provider has stopped and the selected files still match.
+If the session, workspace or hold changes before the move, choose
+**Cancel and review again** to start over from file selection.
 Review the destination permissions, then choose **Move to cloud**. The ticket
 keeps its main conversation and saved child transcripts as imported context.
 The cloud agent can read both through the Camp context tool. File attachments,
