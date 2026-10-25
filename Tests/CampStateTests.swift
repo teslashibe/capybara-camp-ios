@@ -173,9 +173,11 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(sync.messages.count == 1 && sync.draft == "Keep my unsent words")
         sync.applyImport(ImportResult(sessions: [], sources: [], errors: ["Profile unavailable"], failedRoots: ["/tmp"]))
         precondition(sync.sessions.count == 2 && sync.importError == "Profile unavailable")
+        precondition(sync.localHealth == LocalSyncHealth(state: .problem, title: "Local sync needs attention", detail: "Profile unavailable"))
         sync.selectedID = nil
         sync.applyImport(ImportResult(sessions: [b], sources: [], errors: []))
         precondition(sync.sessions == [b] && sync.selectedID == b.id && sync.importError.isEmpty)
+        precondition(sync.localHealth.state == .ok && sync.localHealth.title == "Local on this Mac")
         let log = root.appendingPathComponent("live.jsonl")
         try Data("first\n".utf8).write(to: log)
         let watcher = TranscriptWatch()
