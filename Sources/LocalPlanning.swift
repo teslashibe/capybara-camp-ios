@@ -7,7 +7,14 @@ enum PlanningMode: String, Codable, CaseIterable, Sendable {
     var plannerCount: Int { self == .single ? 1 : 2 }
     var turnLimit: Int { self == .single ? 1 : 5 }
     var resultOrdinal: Int { turnLimit - 1 }
-    var budgetLabel: String { self == .single ? "Limit to one turn" : "Limit to five turns" }
+    var budgetLabel: String { self == .single ? "Stop after one turn" : "Stop after five turns" }
+    // What still blocks Start, worded for the hint beside the button.
+    func startRequirement(brief: String, budgetPolicy: String) -> String? {
+        if brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Write a brief to start" }
+        if brief.utf8.count > 8192 { return "Shorten the brief to 8 KB to start" }
+        if budgetPolicy != "calls" { return "Turn on “\(budgetLabel)” to start" }
+        return nil
+    }
     func accepts(_ providers: [String]) -> Bool {
         providers.count == plannerCount && Set(providers).count == plannerCount && providers.allSatisfy { ["Codex", "Claude"].contains($0) }
     }
@@ -37,7 +44,9 @@ struct LocalPlanVersion: Codable, Equatable, Identifiable {
     var brief: String
     var planners: [LocalPlanner]
     var sources: [SessionReference] = []
-    var budgetPolicy = "strict_tokens"
+    // The turn limit is the only policy these CLI logins can enforce, so new
+    // plans start with it on.
+    var budgetPolicy = "calls"
     var mergeSlot = 0
     var state = "draft"
     var steps: [LocalPlanStep] = []
@@ -223,7 +232,7 @@ struct LocalPlan: Codable, Equatable, Identifiable {
     }
     func start(_ id: String, sources: [SessionReference]? = nil) {
         guard let plan = ticket(id), ["draft", "paused"].contains(plan.current.state) else { return }
-        guard plan.current.budgetPolicy == "calls" else { error = "These CLI logins cannot enforce a hard token ceiling. Choose the turn limit to continue."; return }
+        guard plan.current.budgetPolicy == "calls" else { error = "These CLI logins can't enforce a token ceiling. Turn on “\(plan.current.workflow.budgetLabel)” to start"; return }
         guard !plan.current.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, plan.current.brief.utf8.count <= 8192 else {
             error = "Write a planning brief under 8 KB"; return
         }

@@ -32,8 +32,17 @@ import Foundation
         precondition(engine.ticket(id)?.current.brief == "A bounded plan")
         precondition(engine.edit(id) { $0.brief = "A bounded plan" })
         precondition(engine.error.isEmpty, "A valid unchanged draft retained a stale error")
+        precondition(engine.ticket(id)?.current.budgetPolicy == "calls", "New plans must start with the turn limit on")
+        precondition(PlanningMode.comparison.startRequirement(brief: "A bounded plan", budgetPolicy: "calls") == nil)
+        precondition(PlanningMode.comparison.startRequirement(brief: " \n", budgetPolicy: "calls") == "Write a brief to start")
+        precondition(PlanningMode.single.startRequirement(brief: String(repeating: "x", count: 8193), budgetPolicy: "calls") == "Shorten the brief to 8 KB to start")
+        precondition(PlanningMode.single.startRequirement(brief: "Plan", budgetPolicy: "strict_tokens") == "Turn on “Stop after one turn” to start")
+        precondition(PlanningMode.comparison.startRequirement(brief: "Plan", budgetPolicy: "strict_tokens") == "Turn on “Stop after five turns” to start")
+        precondition(CloudPlanningInput(title: "", projectId: "", brief: "", shared: false, planners: []).budgetPolicy == "calls", "New shared drafts must start with the turn limit on")
+        engine.edit(id) { $0.budgetPolicy = "strict_tokens" }
         engine.start(id)
         precondition(engine.ticket(id)?.current.state == "draft")
+        precondition(engine.error.contains("Stop after five turns"), "A blocked start must name the setting to turn on")
         precondition(!FileManager.default.fileExists(atPath: trace.path), "Strict token limits must fail before launching")
         engine.edit(id) { $0.budgetPolicy = "calls" }
         engine.start(id)

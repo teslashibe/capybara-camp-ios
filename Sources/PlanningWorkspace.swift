@@ -402,11 +402,13 @@ struct PlanningWorkspace: View {
                     implementationLink(plan)
                 }
                 if plan.current.editable || plan.current.state == "paused" {
+                    let requirement = plan.current.workflow.startRequirement(brief: plan.current.editable ? brief : plan.current.brief, budgetPolicy: plan.current.budgetPolicy)
+                    if let requirement { Text(requirement).font(.system(size: 11)).foregroundStyle(campMuted) }
                     Button(plan.current.state == "paused" ? "Resume" : "Start") {
                         saveTask?.cancel()
                         if plan.current.editable && !planning.edit(id, { $0.brief = brief }) { return }
                         planning.start(id, sources: store.mentions.references(for: id))
-                    }.buttonStyle(.borderedProminent).tint(campGreen).disabled(plan.current.budgetPolicy != "calls" || brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }.buttonStyle(.borderedProminent).tint(campGreen).disabled(requirement != nil)
                 }
                 if plan.current.state == "running" { Button("Pause") { planning.pause(id) } }
                 if ["running", "paused"].contains(plan.current.state) { Button("Cancel", role: .destructive) { planning.cancel(id) } }

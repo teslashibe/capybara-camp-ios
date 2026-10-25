@@ -250,9 +250,11 @@ struct SharedPlanningWorkspace: View {
                     HStack {
                         Text(planning.pending(id) ? "Waiting to sync" : "CLI token totals are reported when available; the turn limit is not a hard token or cost ceiling").font(.system(size: 10)).foregroundStyle(campMuted)
                         Spacer()
+                        let requirement = planning.pending(id) ? nil : draft.input.workflow.startRequirement(brief: draft.input.brief, budgetPolicy: draft.input.budgetPolicy)
+                        if let requirement { Text(requirement).font(.system(size: 11)).foregroundStyle(campMuted) }
                         Button("Cancel") { Task { await planning.cancelDraft(id) } }
                         Button("Start") { store.startSharedPlan(id) }.buttonStyle(.borderedProminent).tint(campGreen)
-                            .disabled(planning.pending(id) || planning.executionNeedsReview(draft) || draft.input.budgetPolicy != "calls" || draft.input.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(planning.pending(id) || planning.executionNeedsReview(draft) || requirement != nil)
                     }
                 }.padding(22).disabled(planning.pending(id) && draft.cancelRequested)
             }.disabled(!planning.ready).onChange(of: draft.input.workflow) { _, _ in focusedSlot = nil }
