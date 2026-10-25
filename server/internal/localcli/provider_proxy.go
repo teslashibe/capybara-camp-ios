@@ -34,10 +34,14 @@ const maxProviderRequest = 64 << 20
 
 // The only request headers that leave this Mac besides Camp's own. Codex adds
 // x-codex-* installation, window and turn metadata, session-id, thread-id and
-// request ids; none of them are forwarded.
-var providerRequestHeaders = []string{"Accept", "Content-Type", "User-Agent", "Originator"}
+// request ids, and its User-Agent names the macOS version; none of them are
+// forwarded.
+var providerRequestHeaders = []string{"Accept", "Content-Type", "Originator"}
 
-var hopHeaders = map[string]bool{"Connection": true, "Keep-Alive": true, "Proxy-Authenticate": true, "Proxy-Authorization": true, "Te": true, "Trailer": true, "Transfer-Encoding": true, "Upgrade": true, "Set-Cookie": true}
+const providerUserAgent = "capybara_camp"
+
+// Content-Length goes too: redacting an echoed key changes the body length.
+var hopHeaders = map[string]bool{"Connection": true, "Keep-Alive": true, "Proxy-Authenticate": true, "Proxy-Authorization": true, "Te": true, "Trailer": true, "Transfer-Encoding": true, "Upgrade": true, "Set-Cookie": true, "Content-Length": true}
 
 func startProviderProxy(baseURL, key string, headers map[string]string) (*providerProxy, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -101,6 +105,11 @@ func (p *providerProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		// client_metadata repeats the installation, session and turn ids.
 		delete(fields, "client_metadata")
+		// Codex sends "reasoning":{} for models without effort levels, and
+		// Hugging Face turns that into a default effort some models reject.
+		if bytes.Equal(bytes.TrimSpace(fields["reasoning"]), []byte("{}")) {
+			delete(fields, "reasoning")
+		}
 		data, _ = json.Marshal(fields)
 		body = bytes.NewReader(data)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
@@ -126,6 +135,7 @@ func (p *providerProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for name, value := range p.headers {
 		request.Header.Set(name, value)
 	}
+	request.Header.Set("User-Agent", providerUserAgent)
 	if p.key != "" {
 		request.Header.Set("Authorization", "Bearer "+p.key)
 	}
@@ -139,6 +149,17 @@ func (p *providerProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer response.Body.Close()
+	// Codex would replay the request to a redirect target itself, outside the
+	// proxy, so a redirect ends the request here.
+	if response.StatusCode >= 300 && response.StatusCode < 400 {
+		proxyFailure(w, http.StatusBadGateway, "redirect", "The provider redirected the request, and Camp doesn't follow redirects")
+		return
+	}
+	// A compressed body would hide an echoed key from the redactor.
+	if encoding := response.Header.Get("Content-Encoding"); encoding != "" && !strings.EqualFold(encoding, "identity") {
+		proxyFailure(w, http.StatusBadGateway, "encoding", "The provider sent a compressed reply after Camp asked for plain bytes")
+		return
+	}
 	for name, values := range response.Header {
 		if !hopHeaders[http.CanonicalHeaderKey(name)] {
 			w.Header()[name] = values
@@ -146,11 +167,12 @@ func (p *providerProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(response.StatusCode)
 	flusher := http.NewResponseController(w)
+	redact := keyRedactor{key: []byte(p.key)}
 	buffer := make([]byte, 32<<10)
 	for {
 		n, err := response.Body.Read(buffer)
-		if n > 0 {
-			if _, writeErr := w.Write(buffer[:n]); writeErr != nil {
+		if chunk := redact.push(buffer[:n], err != nil); len(chunk) > 0 {
+			if _, writeErr := w.Write(chunk); writeErr != nil {
 				return
 			}
 			// Stream each chunk as it arrives so Codex sees every SSE event.
@@ -160,4 +182,26 @@ func (p *providerProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// keyRedactor replaces the key in a streamed reply with [key], so a provider
+// that echoes the key in an error never puts it in Codex's logs, rollouts or
+// Camp's messages. It holds back only a tail that could start the key; SSE
+// events end in a blank line, so no complete event is ever delayed.
+type keyRedactor struct{ key, pending []byte }
+
+func (k *keyRedactor) push(chunk []byte, final bool) []byte {
+	if len(k.key) == 0 {
+		return chunk
+	}
+	data := bytes.ReplaceAll(append(k.pending, chunk...), k.key, []byte("[key]"))
+	keep := 0
+	for n := min(len(k.key)-1, len(data)); n > 0 && !final; n-- {
+		if bytes.HasSuffix(data, k.key[:n]) {
+			keep = n
+			break
+		}
+	}
+	k.pending = append([]byte(nil), data[len(data)-keep:]...)
+	return data[:len(data)-keep]
 }

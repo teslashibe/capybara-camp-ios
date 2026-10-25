@@ -29,8 +29,9 @@ func (a *App) runtimeEnvironment(s Session) []string {
 		delete(env, key)
 	}
 	// Model-run commands can read Codex's own environment, so ambient provider
-	// keys never reach a provider profile's process.
-	if s.Provider == "Codex" && isFile(filepath.Join(s.Root, providerRecordFile)) {
+	// keys never reach a provider profile's process, nor one whose profile was
+	// removed but whose config still names a provider key variable.
+	if s.Provider == "Codex" && (isFile(filepath.Join(s.Root, providerRecordFile)) || campWrittenConfig(s.Root)) {
 		for _, key := range providerEnvKeys {
 			delete(env, key)
 		}

@@ -39,11 +39,16 @@ var providerCheckMessages = map[string]string{
 	"no_models":        "The provider lists no models that can call tools",
 	"model_required":   "Enter a model ID to check this endpoint",
 	"invalid_response": "The endpoint answered, but not with a streaming reply Codex can read",
+	"invalid_models":   "The endpoint answered, but Camp couldn't read its model list",
+	"redirect":         "The endpoint redirected Camp's request. Enter the URL it redirects to",
 	"timeout":          "The endpoint took too long to answer a short test request",
 	"provider_error":   "The provider returned an error",
 }
 
 func checkFailure(code, step string, status int, detail string) ProviderCheck {
+	if code == "invalid_response" && step == "models" {
+		code = "invalid_models"
+	}
 	message := providerCheckMessages[code]
 	if code == "provider_error" && status != 0 {
 		message = fmt.Sprintf("The provider returned an error (HTTP %d)", status)
@@ -128,7 +133,9 @@ func openProviderSession(record providerRecord, key string) (*providerSession, e
 	if err != nil {
 		return nil, err
 	}
-	return &providerSession{proxy: proxy, client: &http.Client{}, record: record, key: key}, nil
+	// The proxy answers a provider redirect itself; never chase one here.
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &providerSession{proxy: proxy, client: client, record: record, key: key}, nil
 }
 
 func (s *providerSession) Close() { s.proxy.Close() }
@@ -144,7 +151,6 @@ func (s *providerSession) do(ctx context.Context, method, path string, body []by
 		return nil, err
 	}
 	request.Header.Set("Authorization", "Bearer "+s.proxy.token)
-	request.Header.Set("User-Agent", "capybara_camp")
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Accept", "text/event-stream")
@@ -154,8 +160,13 @@ func (s *providerSession) do(ctx context.Context, method, path string, body []by
 
 func (s *providerSession) failure(step string, response *http.Response) ProviderCheck {
 	data, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-	if response.Header.Get("X-Camp-Proxy-Error") == "unreachable" {
+	switch response.Header.Get("X-Camp-Proxy-Error") {
+	case "unreachable":
 		return checkFailure("unreachable", step, 0, "")
+	case "redirect":
+		return checkFailure("redirect", step, 0, "")
+	case "encoding":
+		return checkFailure("invalid_response", step, 0, "")
 	}
 	detail := providerDetail(data, s.key, s.proxy.token)
 	code := classifyProviderFailure(s.record.Preset, step, response.StatusCode, detail)
@@ -316,23 +327,22 @@ func (a *App) checkProvider(ctx context.Context, record providerRecord, key, mod
 	}
 	if model == "" {
 		result := checkFailure("model_required", "responses", 0, "")
-		result.Candidates = capCandidates(models)
+		result.Candidates = candidateList(models)
 		return result, models
 	}
 	if failure := session.respond(ctx, model); failure != nil {
 		failure.Model = model
-		failure.Candidates = capCandidates(models)
+		failure.Candidates = candidateList(models)
 		return *failure, models
 	}
-	return ProviderCheck{OK: true, Code: "ok", Model: model, Candidates: capCandidates(models)}, models
+	return ProviderCheck{OK: true, Code: "ok", Model: model, Candidates: candidateList(models)}, models
 }
 
-func capCandidates(models []ProviderModel) []ProviderModel {
+// candidateList is every tool-capable model, best first. Only the saved
+// selection is capped; the user searches this list for the models they want.
+func candidateList(models []ProviderModel) []ProviderModel {
 	if models == nil {
 		return []ProviderModel{}
-	}
-	if len(models) > maxProviderCandidates {
-		return models[:maxProviderCandidates]
 	}
 	return models
 }
@@ -348,7 +358,7 @@ func (a *App) requireProviderCodex(ctx context.Context, root string) error {
 			return ctx.Err()
 		}
 		if err.Error() == "Install the selected provider CLI before using this profile" {
-			return err
+			return errors.New("Install Codex 0.163 or later to use model providers")
 		}
 		return errors.New("Camp couldn't check the installed Codex version")
 	}

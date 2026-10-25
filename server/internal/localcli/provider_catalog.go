@@ -22,8 +22,8 @@ import (
 var codexGenericPrompt string
 
 const (
-	maxProviderCandidates = 40
-	defaultContextWindow  = 131072
+	maxProviderModels    = 40
+	defaultContextWindow = 131072
 )
 
 // ProviderModel is one tool-capable model a provider lists. Camp turns the
@@ -37,6 +37,28 @@ type ProviderModel struct {
 	ContextWindow int64    `json:"context_window"`
 	Vision        bool     `json:"vision"`
 	Coding        bool     `json:"coding"`
+	// rank orders candidates, best first; see modelRank.
+	rank int
+}
+
+// modelRank puts the provider's own coding pick first, then its tool-calling
+// pick, then coding models that reason, other coding models, everything else,
+// and last free variants and routers, which make poor defaults. Within a rank
+// the provider's own order stands (newest first on OpenRouter).
+func modelRank(model ProviderModel, codingPick, toolPick, lowValue bool) int {
+	switch {
+	case lowValue:
+		return 5
+	case codingPick:
+		return 0
+	case toolPick:
+		return 1
+	case model.Coding && len(model.Efforts) > 0:
+		return 2
+	case model.Coding:
+		return 3
+	}
+	return 4
 }
 
 var effortOrder = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
@@ -143,6 +165,7 @@ func parseProviderModels(preset string, data []byte) ([]ProviderModel, error) {
 					break
 				}
 			}
+			model.rank = modelRank(model, false, false, false)
 		}
 		if !ok {
 			continue
@@ -158,17 +181,19 @@ func parseProviderModels(preset string, data []byte) ([]ProviderModel, error) {
 		seen[id] = true
 		result = append(result, model)
 	}
-	sort.SliceStable(result, func(i, j int) bool { return result[i].Coding && !result[j].Coding })
+	sort.SliceStable(result, func(i, j int) bool { return result[i].rank < result[j].rank })
 	return result, nil
 }
 
 func veniceModel(id string, entry map[string]any) (ProviderModel, bool) {
 	spec := object(entry["model_spec"])
 	capabilities := object(spec["capabilities"])
-	if strings.HasPrefix(id, "e2ee-") || !boolean(capabilities["supportsFunctionCalling"]) || boolean(spec["offline"]) || entry["type"] != nil && str(entry["type"]) != "text" {
+	// A deprecation entry means Venice removes the model on a set date.
+	if strings.HasPrefix(id, "e2ee-") || !boolean(capabilities["supportsFunctionCalling"]) || boolean(spec["offline"]) || spec["deprecation"] != nil || entry["type"] != nil && str(entry["type"]) != "text" {
 		return ProviderModel{}, false
 	}
-	model := ProviderModel{ID: id, Label: shortText(str(spec["name"]), 80), Description: shortText(str(spec["description"]), 200), Vision: boolean(capabilities["supportsVision"]), Coding: boolean(capabilities["optimizedForCode"]) || slices.Contains(stringsIn(spec["traits"]), "default_code")}
+	traits := stringsIn(spec["traits"])
+	model := ProviderModel{ID: id, Label: shortText(str(spec["name"]), 80), Description: shortText(str(spec["description"]), 200), Vision: boolean(capabilities["supportsVision"]), Coding: boolean(capabilities["optimizedForCode"]) || slices.Contains(traits, "default_code")}
 	model.ContextWindow = positive(spec["availableContextTokens"])
 	if model.ContextWindow == 0 {
 		model.ContextWindow = positive(entry["context_length"])
@@ -180,12 +205,15 @@ func veniceModel(id string, entry map[string]any) (ProviderModel, bool) {
 	if model.Label == "" {
 		model.Label = id
 	}
+	model.rank = modelRank(model, slices.Contains(traits, "default_code"), slices.Contains(traits, "function_calling_default"), false)
 	return model, true
 }
 
 func openRouterModel(id string, entry map[string]any) (ProviderModel, bool) {
 	parameters := stringsIn(entry["supported_parameters"])
-	if !slices.Contains(parameters, "tools") {
+	// :batch variants answer asynchronously, and ~ entries alias a model that
+	// is listed under its own ID too.
+	if !slices.Contains(parameters, "tools") || strings.HasSuffix(id, ":batch") || strings.HasPrefix(id, "~") {
 		return ProviderModel{}, false
 	}
 	model := ProviderModel{ID: id, Label: shortText(str(entry["name"]), 80), Description: shortText(str(entry["description"]), 200), Efforts: []string{}}
@@ -202,6 +230,10 @@ func openRouterModel(id string, entry map[string]any) (ProviderModel, bool) {
 	if model.Label == "" {
 		model.Label = id
 	}
+	// Free variants are rate limited, and routers pick a different model per
+	// request; a negative price marks a router too.
+	router := strings.HasPrefix(id, "openrouter/") || strings.HasPrefix(str(object(entry["pricing"])["prompt"]), "-")
+	model.rank = modelRank(model, false, false, strings.HasSuffix(id, ":free") || router)
 	return model, true
 }
 
@@ -223,6 +255,7 @@ func huggingFaceModel(id string, entry map[string]any) (ProviderModel, bool) {
 	if huggingFaceReasoning.MatchString(id) && !(strings.Contains(lower, "qwen3") && strings.Contains(lower, "instruct")) {
 		model.Efforts = []string{"low", "medium", "high"}
 	}
+	model.rank = modelRank(model, false, false, false)
 	return model, true
 }
 
@@ -299,7 +332,7 @@ func selectProviderModels(preset string, candidates []ProviderModel, ids []strin
 	if len(ids) == 0 {
 		return nil, errors.New("Choose at least one model")
 	}
-	if len(ids) > maxProviderCandidates {
+	if len(ids) > maxProviderModels {
 		return nil, errors.New("Choose up to 40 models")
 	}
 	byID := map[string]ProviderModel{}

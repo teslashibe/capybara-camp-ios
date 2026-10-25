@@ -1,6 +1,7 @@
 package localcli
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -166,7 +167,30 @@ func (a *App) executionContext(ctx context.Context, s Session, settings Permissi
 		if err != nil || !os.SameFile(info, after) || info.Size() != after.Size() || info.ModTime() != after.ModTime() {
 			return result, errors.New("CLI configuration changed while reading; review the permission settings again")
 		}
+		if record != nil && path == filepath.Join(root, "config.toml") {
+			data = withoutDefaultModel(data)
+		}
 		_, _ = digest.Write(data)
 	}
 	return ExecutionContext{Fingerprint: hex.EncodeToString(digest.Sum(nil)), CWD: cwd, Profile: root, Provider: s.Provider, PermissionSummary: "Installed CLI project rules"}, nil
+}
+
+// withoutDefaultModel drops the top-level model key from a provider
+// profile's config.toml. Camp names the model on every provider launch, so a
+// new default from Model providers doesn't change what an approval covers;
+// every other setting in the file still does.
+func withoutDefaultModel(data []byte) []byte {
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	result := make([]byte, 0, len(data))
+	for index, line := range lines {
+		trimmed := bytes.TrimSpace(line)
+		if bytes.HasPrefix(trimmed, []byte("[")) {
+			return append(result, bytes.Join(lines[index:], nil)...)
+		}
+		if bytes.HasPrefix(trimmed, []byte("model ")) || bytes.HasPrefix(trimmed, []byte("model=")) {
+			continue
+		}
+		result = append(result, line...)
+	}
+	return result
 }

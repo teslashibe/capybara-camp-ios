@@ -57,7 +57,7 @@ func TestProviderLaunchesUseTheProxyFlagsAndModel(t *testing.T) {
 	a := providerApp(t)
 	result, err := runProvider(t, a, "provider-save", map[string]any{"preset": "custom", "name": "My Lab", "base_url": fake.URL + "/v1", "key": fakeProviderKey, "models": []string{"fake/coder-1", "fake/chat-2"}})
 	requireApprovalOK(t, err)
-	root := str(object(result["profile"])["profile"])
+	root, account := str(object(result["profile"])["profile"]), str(object(result["profile"])["key_account"])
 	a.Config.Environment = append(slices.Clone(a.Config.Environment)[:1], "CAMP_LOCAL_TEST_PROCESS=conversation-codex", "GORACE=atexit_sleep_ms=0", "CAMP_LOCAL_TEST_FLOW=provider",
 		"CAMP_LOCAL_TEST_CAPTURE="+filepath.Join(a.Config.Home, "capture.jsonl"), "VENICE_API_KEY=ambient-venice-key", "HF_TOKEN=ambient-hf-token", "CAMP_PROVIDER_TOKEN=stale-token")
 	capture := filepath.Join(a.Config.Home, "capture.jsonl")
@@ -68,7 +68,7 @@ func TestProviderLaunchesUseTheProxyFlagsAndModel(t *testing.T) {
 	events, emit := turnOutput()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	request := conversationRequest{Session: Session{Provider: "Codex", Root: root, CWD: cwd}, Prompt: "Hello", NewSession: true, ProviderKey: fakeProviderKey}
+	request := conversationRequest{Session: Session{Provider: "Codex", Root: root, CWD: cwd}, Prompt: "Hello", NewSession: true, ProviderKey: fakeProviderKey, ProviderKeyAccount: account}
 	requireApprovalOK(t, a.runConversation(ctx, request, nil, emit))
 	var session, settings, text map[string]any
 	for _, event := range *events {
@@ -90,7 +90,7 @@ func TestProviderLaunchesUseTheProxyFlagsAndModel(t *testing.T) {
 	captures := readCaptures(t, capture)
 	launch := captured(captures, "launch", "")
 	joined := strings.Join(launch.Args, " ")
-	match := regexp.MustCompile(`model_providers\.custom-my-lab=\{name="My Lab",base_url="([^"]+)",env_key="CAMP_PROVIDER_TOKEN",request_max_retries=4,stream_max_retries=5\}`).FindStringSubmatch(joined)
+	match := regexp.MustCompile(`model_providers\.custom-my-lab=\{name="custom-my-lab",base_url="([^"]+)",env_key="CAMP_PROVIDER_TOKEN",request_max_retries=4,stream_max_retries=5\}`).FindStringSubmatch(joined)
 	if match == nil || !proxyBaseURL.MatchString(match[1]) || strings.Contains(joined, fake.URL) {
 		t.Fatal("Codex must reach the provider only through the loopback proxy", launch.Args)
 	}
@@ -117,6 +117,9 @@ func TestProviderLaunchesUseTheProxyFlagsAndModel(t *testing.T) {
 	if start["model"] != "fake/coder-1" || start["modelProvider"] != "custom-my-lab" || object(providers["custom-my-lab"])["base_url"] != match[1] || object(providers["custom-my-lab"])["env_key"] != providerTokenEnv || object(start["config"])["features.shell_tool"] != false {
 		t.Fatal("thread/start must carry the model and provider", start)
 	}
+	if _, ok := start["developerInstructions"]; ok {
+		t.Fatal("thread/start keeps developer instructions for good; a chat-only line would follow later implementation turns", start)
+	}
 	if turn := captured(captures, "rpc", "turn/start").Params; turn["model"] != "fake/coder-1" {
 		t.Fatal(turn)
 	}
@@ -132,7 +135,7 @@ func TestProviderLaunchesUseTheProxyFlagsAndModel(t *testing.T) {
 	approved, err := a.executionContext(ctx, resumed, permissions)
 	requireApprovalOK(t, err)
 	events, emit = turnOutput()
-	requireApprovalOK(t, a.runConversation(ctx, conversationRequest{Session: resumed, Prompt: "Continue", Mode: "implementation", ExecutionApproved: true, ExecutionContext: approved.Fingerprint, Permissions: permissions, ProviderKey: fakeProviderKey}, nil, emit))
+	requireApprovalOK(t, a.runConversation(ctx, conversationRequest{Session: resumed, Prompt: "Continue", Mode: "implementation", ExecutionApproved: true, ExecutionContext: approved.Fingerprint, Permissions: permissions, ProviderKey: fakeProviderKey, ProviderKeyAccount: account}, nil, emit))
 	captures = readCaptures(t, capture)
 	resume := captured(captures, "rpc", "thread/resume").Params
 	if resume["model"] != "fake/chat-2" || resume["modelProvider"] != "custom-my-lab" || object(object(resume["config"])["model_providers"])["custom-my-lab"] == nil || resume["sandbox"] != "read-only" {
@@ -145,7 +148,14 @@ func TestProviderLaunchesUseTheProxyFlagsAndModel(t *testing.T) {
 		t.Fatal("Implementation launches need the provider flags and keep their tools", args)
 	}
 
-	_, err = runProvider(t, a, "provider-save", map[string]any{"profile": root, "name": "Renamed Lab"})
+	// A new name or default model leaves the approval alone; Camp names the
+	// model on every launch and Codex never sees the label.
+	_, err = runProvider(t, a, "provider-save", map[string]any{"profile": root, "name": "Renamed Lab", "models": []string{"fake/chat-2", "fake/coder-1"}})
+	requireApprovalOK(t, err)
+	if same, err := a.executionContext(ctx, resumed, permissions); err != nil || same.Fingerprint != approved.Fingerprint || providerDefaultModel(root) != "fake/chat-2" {
+		t.Fatal("A rename or a new default model must not reset implementation approval", err)
+	}
+	_, err = runProvider(t, a, "provider-save", map[string]any{"profile": root, "headers": map[string]string{"X-Team": "other"}})
 	requireApprovalOK(t, err)
 	changed, err := a.executionContext(ctx, resumed, permissions)
 	requireApprovalOK(t, err)
@@ -158,9 +168,15 @@ func TestProviderLaunchesUseTheProxyFlagsAndModel(t *testing.T) {
 		message string
 	}{
 		{conversationRequest{Session: resumed, Prompt: "Hi", ProviderKey: fakeProviderKey, TeammateRequest: true}, "doesn't run teammates' requests"},
-		{conversationRequest{Session: resumed, Prompt: "Hi", Mode: "implementation", ExecutionApproved: true, Permissions: PermissionSettings{"reviewer": "auto_review"}, ProviderKey: fakeProviderKey}, "Automatic review needs an OpenAI model"},
+		{conversationRequest{Session: resumed, Prompt: "Hi", Mode: "implementation", ExecutionApproved: true, Permissions: PermissionSettings{"reviewer": "auto_review"}, ProviderKey: fakeProviderKey, ProviderKeyAccount: account}, "Automatic review needs an OpenAI model"},
 		{conversationRequest{Session: Session{Provider: "Codex", Root: a.Config.Home, CWD: cwd, SessionID: "plain"}, Prompt: "Hi", ProviderKey: fakeProviderKey}, "doesn't use a provider API key"},
-		{conversationRequest{Session: resumed, Prompt: "Hi", ProviderKey: "has space"}, "Add this provider's API key"},
+		{conversationRequest{Session: resumed, Prompt: "Hi", ProviderKey: "has space", ProviderKeyAccount: account}, "Add this provider's API key"},
+		// A key read for another account never follows a rewritten record.
+		{conversationRequest{Session: resumed, Prompt: "Hi", ProviderKey: fakeProviderKey, ProviderKeyAccount: "venice@" + root}, "This provider profile changed"},
+		{conversationRequest{Session: resumed, Prompt: "Hi", ProviderKey: fakeProviderKey}, "This provider profile changed"},
+		{conversationRequest{Session: resumed, Prompt: "Hi", ProviderKey: fakeProviderKey, ProviderKeyAccount: account, History: []HistorySource{{ID: "a", Title: "A", Revision: "1"}}}, "Attached sessions don't work"},
+		{conversationRequest{Session: resumed, Prompt: "Hi", ProviderKey: fakeProviderKey, ProviderKeyAccount: account,
+			Context: json.RawMessage(`[{"id":"a","title":"A","revision":"1","messages":[{"id":"m","role":"user","text":"hi"}]}]`)}, "Attached sessions don't work"},
 	} {
 		if err := a.runConversation(ctx, bad.request, nil, emit); err == nil || !strings.Contains(err.Error(), bad.message) {
 			t.Fatal(bad.message, err)
@@ -180,7 +196,7 @@ func TestProviderPresetsNeedKeysAndTheProbeNeedsNoProxy(t *testing.T) {
 	write(t, filepath.Join(root, providerRecordFile), `{"version":1,"preset":"huggingface","name":"Hugging Face","provider_id":"huggingface","base_url":"https://router.huggingface.co/v1","headers":{},"key_account":"huggingface@`+root+`","models_updated_at":""}`)
 	requireApprovalOK(t, writeProviderCatalog(root, []ProviderModel{typedProviderModel("openai/gpt-oss-120b")}))
 	session := Session{Provider: "Codex", Root: root, CWD: a.Config.Home, SessionID: "one"}
-	if err := a.runConversation(context.Background(), conversationRequest{Session: session, Prompt: "Hi"}, nil, func(map[string]any) error { return nil }); err == nil || err.Error() != "Add this provider's API key in Settings before sending" {
+	if err := a.runConversation(context.Background(), conversationRequest{Session: session, Prompt: "Hi"}, nil, func(map[string]any) error { return nil }); err == nil || err.Error() != "Add this provider's API key in Model providers before sending" {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(a.Config.Home, ".codex-damaged", providerRecordFile), `{"version":1,"preset":"venice"}`)
@@ -203,7 +219,7 @@ func TestProviderPresetsNeedKeysAndTheProbeNeedsNoProxy(t *testing.T) {
 		t.Fatal("auto_review must not be offered for provider profiles", catalog.Reviewers)
 	}
 	launch := captured(readCaptures(t, capture), "launch", "")
-	if !slices.Contains(launch.Args, `model_providers.huggingface={name="Hugging Face",base_url="https://router.huggingface.co/v1",env_key="CAMP_PROVIDER_TOKEN",request_max_retries=4,stream_max_retries=5}`) {
+	if !slices.Contains(launch.Args, `model_providers.huggingface={name="huggingface",base_url="https://router.huggingface.co/v1",env_key="CAMP_PROVIDER_TOKEN",request_max_retries=4,stream_max_retries=5}`) {
 		t.Fatal("The permissions probe uses the upstream URL and no proxy", launch.Args)
 	}
 	for _, entry := range launch.Environment {

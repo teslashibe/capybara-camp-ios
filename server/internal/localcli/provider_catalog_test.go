@@ -39,8 +39,18 @@ func TestProviderModelListsFromSavedDumps(t *testing.T) {
 	if _, ok := modelByID(venice, "grok-4-20-multi-agent"); ok {
 		t.Fatal("A model without function calling was kept", venice)
 	}
-	if len(venice) != 5 || !venice[0].Coding || venice[len(venice)-1].Coding {
-		t.Fatal("Coding models must come first", venice)
+	// Venice's own coding pick, then its tool-calling pick, then coding
+	// models that reason, other coding models and the rest.
+	order := []string{}
+	for _, model := range venice {
+		order = append(order, model.ID)
+	}
+	if !reflect.DeepEqual(order, []string{"deepseek-v4-pro-0813", "zai-org-glm-5-2", "kimi-k2-7-code", "qwen3-coder-480b-a35b-instruct-turbo", "gemini-4-argon"}) {
+		t.Fatal("Venice candidates must follow Venice's own picks", order)
+	}
+	deprecated, _ := parseProviderModels("venice", []byte(`{"data":[{"id":"old","model_spec":{"capabilities":{"supportsFunctionCalling":true},"deprecation":{"date":"2026-10-30T00:00:00.000Z"}}}]}`))
+	if len(deprecated) != 0 {
+		t.Fatal("A model Venice is removing was kept", deprecated)
 	}
 	glm, _ := modelByID(venice, "zai-org-glm-5-2")
 	if !reflect.DeepEqual(glm.Efforts, []string{"none", "high", "max"}) || glm.DefaultEffort != "high" || glm.Label != "GLM 5.2" {
@@ -63,6 +73,22 @@ func TestProviderModelListsFromSavedDumps(t *testing.T) {
 	withoutTools, _ := parseProviderModels("openrouter", []byte(`{"data":[{"id":"no/tools","supported_parameters":["temperature"]}]}`))
 	if len(withoutTools) != 0 {
 		t.Fatal("OpenRouter model without tools was kept", withoutTools)
+	}
+	ranked, _ := parseProviderModels("openrouter", []byte(`{"data":[
+		{"id":"vendor/free-coder:free","name":"Free Coder","supported_parameters":["tools"]},
+		{"id":"openrouter/pareto-code","name":"Pareto Code","supported_parameters":["tools"]},
+		{"id":"typesafe/router","name":"Router","supported_parameters":["tools"],"pricing":{"prompt":"-1"}},
+		{"id":"vendor/chat","name":"Chat","supported_parameters":["tools"]},
+		{"id":"vendor/coder","name":"Coder","supported_parameters":["tools"]},
+		{"id":"vendor/coder:batch","name":"Coder batch","supported_parameters":["tools"]},
+		{"id":"~vendor/coder-latest","name":"Coder latest","supported_parameters":["tools"]},
+		{"id":"vendor/codex","name":"Codex","supported_parameters":["tools","reasoning"]}]}`))
+	order = []string{}
+	for _, model := range ranked {
+		order = append(order, model.ID)
+	}
+	if !reflect.DeepEqual(order, []string{"vendor/codex", "vendor/coder", "vendor/chat", "vendor/free-coder:free", "openrouter/pareto-code", "typesafe/router"}) {
+		t.Fatal("OpenRouter must drop batch and alias entries and rank free variants and routers last", order)
 	}
 
 	huggingFace := providerFixtureModels(t, "huggingface", "huggingface-models.json")

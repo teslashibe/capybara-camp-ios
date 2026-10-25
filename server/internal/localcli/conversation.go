@@ -19,7 +19,8 @@ const maxConversationText = 2 << 20
 
 // ProviderKey is the API key of a Camp-managed provider profile, read from
 // the Keychain by the app; only the launch's loopback proxy holds it.
-// TeammateRequest marks a turn claimed from a shared Camp for someone else,
+// ProviderKeyAccount is the Keychain account it came from, which must still
+// be the profile's account. TeammateRequest marks a turn claimed from a shared Camp for someone else,
 // which provider profiles refuse because the owner's key would pay for it.
 type conversationRequest struct {
 	Session             Session                   `json:"session"`
@@ -37,6 +38,7 @@ type conversationRequest struct {
 	ReadHistory         HistoryReader             `json:"-"`
 	RestoredHistory     *RestoredHistoryReference `json:"restoredHistory,omitempty"`
 	ProviderKey         string                    `json:"providerKey,omitempty"`
+	ProviderKeyAccount  string                    `json:"providerKeyAccount,omitempty"`
 	TeammateRequest     bool                      `json:"teammateRequest,omitempty"`
 	grant               *contextGrant
 	provider            *launchProvider
@@ -215,6 +217,11 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 	if err != nil {
 		return err
 	}
+	if record == nil && session.Provider == "Codex" && campWrittenConfig(session.Root) {
+		// The provider was removed: no key, no proxy, and Codex would look
+		// for the key in its environment.
+		return errors.New("This model provider was removed, so its sessions can't run in Camp. Add the provider again to start new sessions")
+	}
 	if record != nil && session.Provider != "Codex" {
 		return errors.New("Model provider profiles run Codex sessions only")
 	}
@@ -225,7 +232,10 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 		return errors.New("This profile uses your own API key, so it doesn't run teammates' requests")
 	}
 	if record != nil && (!validProviderKey(request.ProviderKey) || record.Preset != "custom" && request.ProviderKey == "") {
-		return errors.New("Add this provider's API key in Settings before sending")
+		return errors.New("Add this provider's API key in Model providers before sending")
+	}
+	if record != nil && request.ProviderKey != "" && request.ProviderKeyAccount != record.KeyAccount {
+		return errProviderChanged
 	}
 	if record != nil {
 		// Codex does not restore a thread's model on resume and would fall
@@ -237,12 +247,23 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 			request.Model = providerDefaultModel(session.Root)
 		}
 		if request.Model == "" {
-			return errors.New("Choose a model for this provider profile in Settings")
+			return errors.New("Choose a model for this provider profile in Model providers")
 		}
 	}
 	request.Session = session
 	if err = a.attachRestoredHistory(ctx, &request); err != nil {
 		return err
+	}
+	if record != nil && (len(request.History) > 0 || len(bytes.TrimSpace(request.Context)) > 0 && !bytes.Equal(bytes.TrimSpace(request.Context), []byte("null"))) {
+		// Codex sends Camp's context tools as one namespace tool, which these
+		// providers reject or can't call.
+		sources, err := decodeContext(request.Context)
+		if len(request.History) == 0 && err != nil {
+			return err
+		}
+		if len(sources) > 0 || len(request.History) > 0 {
+			return errors.New("Attached sessions don't work with model provider profiles yet. Remove them and send again")
+		}
 	}
 	if session.IsSubagent && !planning {
 		return errors.New("Subagents are read-only in Camp. Continue their parent session")

@@ -3,7 +3,10 @@ package localcli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
@@ -84,7 +87,10 @@ func TestProviderProfileLifecycle(t *testing.T) {
 	if root != home+"/.codex-custom-my-lab-2" || object(result["check"])["ok"] != true || object(result["check"])["model"] != "fake/coder-1" {
 		t.Fatal("The user's own folder was reused or the check was skipped", result)
 	}
-	if profile["source_id"] != "Codex:"+root || profile["provider_id"] != "custom-my-lab" || profile["base_url"] != fake.URL+"/v1" || profile["key_account"] != "custom-my-lab@"+root ||
+	// A custom endpoint's key account carries a digest of its base URL.
+	digest := sha256.Sum256([]byte(fake.URL + "/v1"))
+	account := "custom-my-lab@" + root + "#" + hex.EncodeToString(digest[:6])
+	if profile["source_id"] != "Codex:"+root || profile["provider_id"] != "custom-my-lab" || profile["base_url"] != fake.URL+"/v1" || profile["key_account"] != account ||
 		profile["key_required"] != false || profile["default_model"] != "fake/coder-1" || len(array(profile["models"])) != 2 || profile["models_updated_at"] == "" {
 		t.Fatal(profile)
 	}
@@ -107,7 +113,7 @@ func TestProviderProfileLifecycle(t *testing.T) {
 	var record map[string]any
 	requireApprovalOK(t, readJSON(filepath.Join(root, providerRecordFile), &record))
 	if !reflect.DeepEqual(record, map[string]any{"version": float64(1), "preset": "custom", "name": "My Lab", "provider_id": "custom-my-lab", "base_url": fake.URL + "/v1",
-		"headers": map[string]any{"X-Team": "camp"}, "key_account": "custom-my-lab@" + root, "models_updated_at": record["models_updated_at"]}) {
+		"headers": map[string]any{"X-Team": "camp"}, "key_account": account, "models_updated_at": record["models_updated_at"]}) {
 		t.Fatal(record)
 	}
 	if models := readProviderCatalog(root); len(models) != 2 || models[0].ContextWindow != 65536 || models[1].ID != "typed/extra" {
@@ -132,7 +138,7 @@ func TestProviderProfileLifecycle(t *testing.T) {
 	for _, source := range sources {
 		labels[source.Root] = source
 	}
-	if labels[root].Label != "My Lab" || labels[root].Provider != "Codex" || !reflect.DeepEqual(labels[root].Backend, &SourceBackend{Preset: "custom", ProviderID: "custom-my-lab", Name: "My Lab"}) ||
+	if labels[root].Label != "My Lab" || labels[root].Provider != "Codex" || !reflect.DeepEqual(labels[root].Backend, &SourceBackend{Preset: "custom", ProviderID: "custom-my-lab", Name: "My Lab", KeyAccount: account}) ||
 		labels[users].Label != ".codex-custom-my-lab" || labels[users].Backend != nil {
 		t.Fatal("Sources must show the profile name and keep the Codex provider", labels)
 	}
@@ -150,19 +156,22 @@ func TestProviderProfileLifecycle(t *testing.T) {
 	if object(result["profile"])["provider_id"] != "custom-my-lab" || object(result["profile"])["name"] != "Lab Two" || result["check"] != nil || len(fake.recorded()) != 2 {
 		t.Fatal("A rename must keep the provider id and needs no check", result)
 	}
-	if data, _ := os.ReadFile(filepath.Join(root, "config.toml")); !strings.Contains(string(data), `name = 'Lab Two'`) {
-		t.Fatal(string(data))
+	if data, _ := os.ReadFile(filepath.Join(root, "config.toml")); !strings.Contains(string(data), `name = 'custom-my-lab'`) || strings.Contains(string(data), "Lab Two") {
+		t.Fatal("Codex's provider name is the provider id, never the label", string(data))
 	}
 	if _, err := runProvider(t, a, "provider-save", map[string]any{"profile": root, "preset": "venice"}); err == nil || !strings.Contains(err.Error(), "can't change") {
 		t.Fatal("A profile's provider changed", err)
 	}
 
-	result, err = runProvider(t, a, "provider-models", map[string]any{"profile": root, "key": fakeProviderKey})
+	if _, err := runProvider(t, a, "provider-models", map[string]any{"profile": root, "key": fakeProviderKey}); err == nil || err.Error() != "This provider profile changed. Open Model providers to check it" {
+		t.Fatal("A key must name the account it was read from", err)
+	}
+	result, err = runProvider(t, a, "provider-models", map[string]any{"profile": root, "key": fakeProviderKey, "key_account": account})
 	requireApprovalOK(t, err)
 	if len(array(result["candidates"])) != 2 || !reflect.DeepEqual(result["selected"], []any{"fake/coder-1", "typed/extra"}) {
 		t.Fatal(result)
 	}
-	result, err = runProvider(t, a, "provider-models", map[string]any{"profile": root, "key": fakeProviderKey, "models": []string{"fake/chat-2"}})
+	result, err = runProvider(t, a, "provider-models", map[string]any{"profile": root, "key": fakeProviderKey, "key_account": account, "models": []string{"fake/chat-2"}})
 	requireApprovalOK(t, err)
 	if !reflect.DeepEqual(result["selected"], []any{"fake/chat-2"}) || providerDefaultModel(root) != "fake/chat-2" {
 		t.Fatal(result)
@@ -170,6 +179,20 @@ func TestProviderProfileLifecycle(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(root, "config.toml")); !strings.Contains(string(data), `model = 'fake/chat-2'`) {
 		t.Fatal(string(data))
 	}
+
+	// A new base URL names a new key account, so the old key stays behind
+	// and a key read for the old account is refused.
+	result, err = runProvider(t, a, "provider-save", map[string]any{"profile": root, "base_url": fake.URL + "/v2"})
+	requireApprovalOK(t, err)
+	moved := str(object(result["profile"])["key_account"])
+	if moved == account || !strings.HasPrefix(moved, "custom-my-lab@"+root+"#") {
+		t.Fatal("A new endpoint must name a new key account", moved)
+	}
+	if _, err := runProvider(t, a, "provider-check", map[string]any{"profile": root, "key": fakeProviderKey, "key_account": account}); err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Fatal("The old account's key followed the new endpoint", err)
+	}
+	_, err = runProvider(t, a, "provider-save", map[string]any{"profile": root, "base_url": fake.URL + "/v1"})
+	requireApprovalOK(t, err)
 
 	for _, path := range []string{users, filepath.Join(t.TempDir(), ".codex-custom-my-lab"), "relative"} {
 		if _, err := runProvider(t, a, "provider-remove", map[string]any{"profile": path}); err == nil {
@@ -190,6 +213,18 @@ func TestProviderProfileLifecycle(t *testing.T) {
 	listed, _ = runProvider(t, a, "provider-profiles", nil)
 	if len(array(listed["profiles"])) != 0 {
 		t.Fatal(listed)
+	}
+	// The kept config.toml still names a key variable, so ambient keys stay
+	// out of Codex and Camp refuses to run the removed profile's sessions.
+	a.Config.Environment = append(a.Config.Environment, "VENICE_API_KEY=ambient", "CAMP_PROVIDER_API_KEY=ambient")
+	for _, entry := range a.runtimeEnvironment(Session{Provider: "Codex", Root: root}) {
+		if strings.Contains(entry, "ambient") {
+			t.Fatal("An ambient key reached a removed provider profile", entry)
+		}
+	}
+	err = a.runConversation(context.Background(), conversationRequest{Session: Session{Provider: "Codex", Root: root, CWD: home, SessionID: "thread"}, Prompt: "Hi"}, nil, func(map[string]any) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "was removed") {
+		t.Fatal(err)
 	}
 }
 
@@ -217,6 +252,8 @@ func TestProviderCheckMapsFailuresToPlainMessages(t *testing.T) {
 		{name: "no tools", preset: "venice", failure: onModels(http.StatusOK, `{"data":[{"id":"x","model_spec":{"capabilities":{"supportsFunctionCalling":false}}}]}`), code: "no_models", step: "models"},
 		{name: "no model list", preset: "custom", failure: onModels(http.StatusNotFound, ""), code: "model_required", step: "responses"},
 		{name: "not streaming", preset: "custom", failure: onResponses(http.StatusOK, `{"output":[]}`), code: "invalid_response", step: "responses"},
+		{name: "unreadable list", preset: "venice", failure: onModels(http.StatusOK, `{"data":"x"}`), code: "invalid_models", step: "models"},
+		{name: "redirect", preset: "custom", failure: func(path string) (int, string, bool) { return http.StatusFound, "", strings.HasSuffix(path, "/models") }, code: "redirect", step: "models"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fake.mu.Lock()
@@ -267,11 +304,30 @@ func TestProviderCheckMapsFailuresToPlainMessages(t *testing.T) {
 	result, err = runProvider(t, a, "provider-save", map[string]any{"preset": "venice", "key": fakeProviderKey})
 	requireApprovalOK(t, err)
 	profile := object(result["profile"])
-	if profile["provider_id"] != "venice" || !strings.HasSuffix(str(profile["profile"]), "/.codex-venice") || profile["key_required"] != true || len(array(profile["models"])) != 5 || profile["default_model"] != "zai-org-glm-5-2" {
-		t.Fatal("A new preset profile starts with the coding models first", profile)
+	if profile["provider_id"] != "venice" || !strings.HasSuffix(str(profile["profile"]), "/.codex-venice") || profile["key_required"] != true || len(array(profile["models"])) != 5 || profile["default_model"] != "deepseek-v4-pro-0813" {
+		t.Fatal("A new preset profile starts with the provider's own coding pick", profile)
 	}
 	if path := fake.recorded()[len(fake.recorded())-2]; path.Path != "/api/v1/models" || path.Method != http.MethodGet {
 		t.Fatal(path)
+	}
+
+	// Every tool-capable model is a candidate; only the selection is capped.
+	many := []string{}
+	for index := range 60 {
+		many = append(many, fmt.Sprintf(`{"id":"lab/model-%02d"}`, index))
+	}
+	fake.models = `{"data":[` + strings.Join(many, ",") + `]}`
+	result, err = runProvider(t, a, "provider-check", map[string]any{"draft": map[string]any{"preset": "custom", "base_url": fake.URL + "/v1"}})
+	requireApprovalOK(t, err)
+	if result["ok"] != true || len(array(result["candidates"])) != 60 {
+		t.Fatal("The check must return every candidate", len(array(result["candidates"])))
+	}
+	ids := []string{}
+	for index := range 41 {
+		ids = append(ids, fmt.Sprintf("lab/model-%02d", index))
+	}
+	if _, err := runProvider(t, a, "provider-save", map[string]any{"preset": "custom", "base_url": fake.URL + "/v1", "models": ids}); err == nil || err.Error() != "Choose up to 40 models" {
+		t.Fatal(err)
 	}
 }
 
@@ -296,7 +352,15 @@ func TestProviderInputsAndRecordsAreValidated(t *testing.T) {
 			t.Fatal("Unsafe base URL accepted", bad)
 		}
 	}
-	for name, want := range map[string]string{"Authorization": "Put the API key in the key field, not a header", "X-Api-Key": "Put the API key in the key field, not a header", "Content-Type": "Camp sets the Content-Type header itself", "x-codex-turn-metadata": "Camp removes x-codex headers before requests leave this Mac", "Bad Header": "Header names must be plain words and values must fit on one line"} {
+	for _, name := range []string{"Authorization", "Proxy-Authorization", "X-Api-Key", "Cookie", "X-Auth-Token", "Ocp-Apim-Subscription-Key", "x-goog-api-key", "apikey", "X-Access-Token", "Private-Token", "X-Secret", "X-Session", "X-Signature"} {
+		if _, err := normalizeProviderHeaders(map[string]string{name: "x"}); err == nil || err.Error() != "Put the API key in the key field, not a header" {
+			t.Fatal("A credential header was accepted", name, err)
+		}
+	}
+	if headers, err := normalizeProviderHeaders(map[string]string{"X-Team": "camp", "OpenAI-Organization": "org"}); err != nil || len(headers) != 2 {
+		t.Fatal(headers, err)
+	}
+	for name, want := range map[string]string{"Content-Type": "Camp sets the Content-Type header itself", "x-codex-turn-metadata": "Camp removes x-codex headers before requests leave this Mac", "Bad Header": "Header names must be plain words and values must fit on one line"} {
 		if _, err := normalizeProviderHeaders(map[string]string{name: "x"}); err == nil || err.Error() != want {
 			t.Fatal(name, err)
 		}
@@ -329,6 +393,7 @@ func TestProviderInputsAndRecordsAreValidated(t *testing.T) {
 		`{"version":1,"preset":"venice","name":"Venice AI","provider_id":"venice","base_url":"https://api.venice.ai/api/v1","headers":{},"key_account":"venice@/elsewhere","models_updated_at":""}`,
 		`{"version":1,"preset":"venice","name":"Venice AI","provider_id":"venice","base_url":"https://api.venice.ai/api/v1","headers":{},"key_account":"venice@` + root + `","models_updated_at":"","key":"x"}`,
 		`{"version":2}`, `not json`,
+		`{"version":1,"preset":"custom","name":"Lab","provider_id":"custom-lab","base_url":"https://example.com/v1","headers":{},"key_account":"custom-lab@` + root + `","models_updated_at":""}`,
 	} {
 		write(t, filepath.Join(root, providerRecordFile), damaged)
 		if record, err := readProviderRecord(root); err == nil || record != nil {
@@ -340,6 +405,13 @@ func TestProviderInputsAndRecordsAreValidated(t *testing.T) {
 				t.Fatal(source)
 			}
 		}
+		// Model providers lists it so the user can remove it.
+		if listed, _ := a.providerHomes(); len(listed) != 1 || listed[0].Profile != root || listed[0].Name != ".codex-venice" || !strings.Contains(listed[0].Problem, "damaged") {
+			t.Fatal("A damaged profile must be listed with its problem", listed)
+		}
+	}
+	if _, err := runProvider(t, a, "provider-remove", map[string]any{"profile": root}); err != nil || isFile(filepath.Join(root, providerRecordFile)) || !isDir(filepath.Join(root, "sessions")) {
+		t.Fatal("A damaged profile must be removable", err)
 	}
 	write(t, filepath.Join(root, providerRecordFile), `{"version":1,"preset":"venice","name":"Venice AI","provider_id":"venice","base_url":"https://api.venice.ai/api/v1","headers":{"X-Injected":"1"},"key_account":"venice@`+root+`","models_updated_at":""}`)
 	if record, err := readProviderRecord(root); err != nil || len(record.Headers) != 0 {

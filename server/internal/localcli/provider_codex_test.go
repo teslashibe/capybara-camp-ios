@@ -52,12 +52,12 @@ func TestRealCodexRunsAProviderProfileThroughTheProxy(t *testing.T) {
 	result, err := runProvider(t, a, "provider-save", map[string]any{"preset": "custom", "name": "Fake Lab", "base_url": fake.URL + "/v1", "headers": map[string]string{"X-Team": "camp"},
 		"key": fakeProviderKey, "models": []string{"fake/coder-1", "fake/chat-2"}})
 	requireApprovalOK(t, err)
-	root := str(object(result["profile"])["profile"])
+	root, account := str(object(result["profile"])["profile"]), str(object(result["profile"])["key_account"])
 	environment, processes = "", sync.Once{}
 	before := len(fake.responses())
 
 	events, emit := turnOutput()
-	requireApprovalOK(t, a.runConversation(ctx, conversationRequest{Session: Session{Provider: "Codex", Root: root, CWD: cwd}, Prompt: "Say hello", NewSession: true, ProviderKey: fakeProviderKey}, nil, emit))
+	requireApprovalOK(t, a.runConversation(ctx, conversationRequest{Session: Session{Provider: "Codex", Root: root, CWD: cwd}, Prompt: "Say hello", NewSession: true, ProviderKey: fakeProviderKey, ProviderKeyAccount: account}, nil, emit))
 	thread, reply := "", ""
 	for _, event := range *events {
 		if event["type"] == "session" {
@@ -76,11 +76,13 @@ func TestRealCodexRunsAProviderProfileThroughTheProxy(t *testing.T) {
 	if environment == "" {
 		t.Fatal("Codex never called the provider")
 	}
-	if strings.Contains(environment, fakeProviderKey) || strings.Contains(environment, "ambient-venice-key") {
-		t.Fatal("A provider key is readable in a process environment")
-	}
+	// Only this test's processes count: another process on the Mac may
+	// mention the test key in its own arguments.
 	found := false
 	for _, line := range strings.Split(environment, "\n") {
+		if strings.Contains(line, base) && (strings.Contains(line, fakeProviderKey) || strings.Contains(line, "ambient-venice-key")) {
+			t.Fatal("A provider key is readable in a process environment", line)
+		}
 		if strings.Contains(line, "CODEX_HOME="+root) && strings.Contains(line, providerTokenEnv+"=") {
 			found = true
 		}
@@ -97,7 +99,7 @@ func TestRealCodexRunsAProviderProfileThroughTheProxy(t *testing.T) {
 	requireApprovalOK(t, err)
 	events, emit = turnOutput()
 	requireApprovalOK(t, a.runConversation(ctx, conversationRequest{Session: resumed, Prompt: "Run pwd and tell me the directory", Mode: "implementation", ExecutionApproved: true,
-		ExecutionContext: approved.Fingerprint, Permissions: permissions, ProviderKey: fakeProviderKey}, nil, emit))
+		ExecutionContext: approved.Fingerprint, Permissions: permissions, ProviderKey: fakeProviderKey, ProviderKeyAccount: account}, nil, emit))
 	reply = ""
 	ran := false
 	for _, event := range *events {
@@ -137,6 +139,14 @@ func TestRealCodexRunsAProviderProfileThroughTheProxy(t *testing.T) {
 		if object(request.Body["reasoning"])["summary"] != nil {
 			t.Fatal("Reasoning summaries must stay off", request.Body["reasoning"])
 		}
+		if reasoning, ok := request.Body["reasoning"].(map[string]any); ok && len(reasoning) == 0 {
+			t.Fatal("An empty reasoning object reached the provider")
+		}
+		// The new session's chat turn must not leave a chat-only instruction
+		// in the thread for the implementation turns that follow.
+		if strings.Contains(jsonValue(request.Body["input"]), "chat-only preview") {
+			t.Fatal("A chat-only instruction reached a provider turn", index)
+		}
 		for _, tool := range array(request.Body["tools"]) {
 			if kind := str(object(tool)["type"]); kind != "function" {
 				t.Fatal("Codex sent a tool third-party providers reject", object(tool))
@@ -173,6 +183,17 @@ func TestRealCodexRunsAProviderProfileThroughTheProxy(t *testing.T) {
 	}
 	if !slices.Equal(ids, []string{"fake/coder-1", "fake/chat-2"}) {
 		t.Fatal("model/list must list exactly Camp's catalog", ids)
+	}
+
+	// A provider that echoes the key in an error: Codex reports it, saves it
+	// in its rollout and Camp shows it, so the proxy must redact it.
+	fake.failure = func(path string) (int, string, bool) {
+		return 401, `{"error":{"message":"Invalid API key: ` + fakeProviderKey + `"}}`, strings.HasSuffix(path, "/responses")
+	}
+	events, emit = turnOutput()
+	_ = a.runConversation(ctx, conversationRequest{Session: Session{Provider: "Codex", Root: root, CWD: cwd, SessionID: thread, Model: "fake/coder-1"}, Prompt: "Again", ProviderKey: fakeProviderKey, ProviderKeyAccount: account}, nil, emit)
+	if text := jsonValue(*events); strings.Contains(text, fakeProviderKey) || !strings.Contains(text, "[key]") {
+		t.Fatal("An echoed key reached Camp's events", text)
 	}
 	assertNoKeyOnDisk(t, root, fakeProviderKey)
 }

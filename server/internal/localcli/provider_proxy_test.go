@@ -141,7 +141,7 @@ func TestProviderProxySwapsAuthAndStripsCodexIdentity(t *testing.T) {
 	defer proxy.Close()
 	identity := map[string]string{"x-codex-turn-metadata": `{"installation_id":"private"}`, "x-codex-window-id": "w", "x-codex-beta-features": "remote_compaction_v2", "session-id": "s", "thread-id": "t",
 		"x-client-request-id": "r", "originator": "capybara_camp", "User-Agent": "capybara_camp/0.163.0", "Content-Type": "application/json", "Accept": "text/event-stream", "Cookie": "private=1", "X-OpenRouter-Title": "Spoofed"}
-	body := `{"model":"m","stream":true,"prompt_cache_key":"thread","max_output_tokens":12345678901234567,"client_metadata":{"x-codex-installation-id":"private"},"input":[{"type":"message","content":"client_metadata stays in text"}]}`
+	body := `{"model":"m","stream":true,"reasoning":{},"prompt_cache_key":"thread","max_output_tokens":12345678901234567,"client_metadata":{"x-codex-installation-id":"private"},"input":[{"type":"message","content":"client_metadata stays in text"}]}`
 	response := proxyRequest(t, proxy, http.MethodPost, "/v1/responses", proxy.token, body, identity)
 	if response.StatusCode != http.StatusOK {
 		t.Fatal(response.Status)
@@ -156,11 +156,19 @@ func TestProviderProxySwapsAuthAndStripsCodexIdentity(t *testing.T) {
 			t.Fatal("Codex identity reached the provider", name)
 		}
 	}
-	if request.Header.Get("Originator") != "capybara_camp" || request.Header.Get("Accept") != "text/event-stream" || request.Header.Get("Accept-Encoding") != "identity" {
+	if request.Header.Get("Originator") != "capybara_camp" || request.Header.Get("Accept") != "text/event-stream" || request.Header.Get("Accept-Encoding") != "identity" || request.Header.Get("User-Agent") != providerUserAgent {
 		t.Fatal(request.Header)
 	}
 	if _, leaked := sent["client_metadata"]; leaked || sent["prompt_cache_key"] != "thread" || sent["max_output_tokens"] != json.Number("12345678901234567") || !strings.Contains(jsonValue(sent["input"]), "client_metadata stays in text") {
 		t.Fatal("The body changed beyond client_metadata", sent)
+	}
+	if _, kept := sent["reasoning"]; kept {
+		t.Fatal("An empty reasoning object must not reach the provider", sent)
+	}
+	proxyRequest(t, proxy, http.MethodPost, "/v1/responses", proxy.token, `{"model":"m","reasoning":{"effort":"high"}}`, nil)
+	<-seen
+	if sent := <-bodies; object(sent["reasoning"])["effort"] != "high" {
+		t.Fatal("A real reasoning setting must pass through", sent)
 	}
 	response = proxyRequest(t, proxy, http.MethodGet, "/v1/models?type=text", proxy.token, "", nil)
 	request = <-seen
@@ -203,8 +211,9 @@ func TestProviderProxyPropagatesUpstreamErrorsAndCloses(t *testing.T) {
 	if response.StatusCode != http.StatusTooManyRequests || response.Header.Get("Retry-After") != "7" || !strings.Contains(string(data), "Rate limit reached") {
 		t.Fatal(response.Status, response.Header, string(data))
 	}
-	if response := proxyRequest(t, proxy, http.MethodGet, "/v1/models", proxy.token, "", nil); response.StatusCode != http.StatusTemporaryRedirect {
-		t.Fatal(response.Status)
+	// Codex would replay the body to a redirect target outside the proxy.
+	if response := proxyRequest(t, proxy, http.MethodGet, "/v1/models", proxy.token, "", nil); response.StatusCode != http.StatusBadGateway || response.Header.Get("X-Camp-Proxy-Error") != "redirect" || response.Header.Get("Location") != "" {
+		t.Fatal(response.Status, response.Header)
 	}
 	upstream.Close()
 	response = proxyRequest(t, proxy, http.MethodPost, "/v1/responses", proxy.token, "{}", nil)
@@ -216,5 +225,86 @@ func TestProviderProxyPropagatesUpstreamErrorsAndCloses(t *testing.T) {
 	proxy.Close()
 	if _, err := http.Post(address+"/responses", "application/json", strings.NewReader("{}")); err == nil {
 		t.Fatal("The launch bearer outlived its launch")
+	}
+}
+
+// A provider that echoes the key must never get it into Codex's logs,
+// rollouts or Camp's messages, whole or split across stream writes.
+func TestProviderProxyRedactsAnEchoedKey(t *testing.T) {
+	const key = "sk-canary-0123456789abcdef"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			// Go sets Content-Length for this short reply; the proxy must drop
+			// it because redaction shortens the body.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":{"message":"Invalid API key: `+key+`"}}  `)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"type\":\"response.created\"}\n\n")
+		w.(http.Flusher).Flush()
+		_, _ = io.WriteString(w, `data: {"type":"response.failed","response":{"error":{"message":"bad key `+key[:9])
+		w.(http.Flusher).Flush()
+		time.Sleep(20 * time.Millisecond)
+		_, _ = io.WriteString(w, key[9:]+` and `+key[:3]+`"}}}`+"\n\n")
+	}))
+	defer upstream.Close()
+	proxy, err := startProviderProxy(upstream.URL, key, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	response := proxyRequest(t, proxy, http.MethodGet, "/v1/models", proxy.token, "", nil)
+	data, _ := io.ReadAll(response.Body)
+	if response.StatusCode != http.StatusUnauthorized || string(data) != `{"error":{"message":"Invalid API key: [key]"}}  ` {
+		t.Fatal(response.Status, string(data))
+	}
+	response = proxyRequest(t, proxy, http.MethodPost, "/v1/responses", proxy.token, "{}", nil)
+	reader := bufio.NewReader(response.Body)
+	first := make(chan string, 1)
+	go func() { line, _ := reader.ReadString('\n'); first <- line }()
+	select {
+	case line := <-first:
+		if !strings.Contains(line, "response.created") {
+			t.Fatal(line)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Redaction held back a complete event")
+	}
+	rest, _ := io.ReadAll(reader)
+	if strings.Contains(string(rest), key) || !strings.Contains(string(rest), `bad key [key] and sk-"}}}`) {
+		t.Fatal("A split key reached Codex", string(rest))
+	}
+}
+
+func TestProviderProxyRefusesCompressedReplies(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "compressed")
+	}))
+	defer upstream.Close()
+	proxy, err := startProviderProxy(upstream.URL, "upstream-secret-key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	response := proxyRequest(t, proxy, http.MethodPost, "/v1/responses", proxy.token, "{}", nil)
+	if response.StatusCode != http.StatusBadGateway || response.Header.Get("X-Camp-Proxy-Error") != "encoding" {
+		t.Fatal("A compressed reply would hide an echoed key", response.Status)
+	}
+}
+
+func TestKeyRedactorHoldsBackOnlyAPossibleKeyStart(t *testing.T) {
+	redact := keyRedactor{key: []byte("secret")}
+	out := string(redact.push([]byte("a se"), false))
+	out += string(redact.push([]byte("cret b sec"), false))
+	if out != "a [key] b " {
+		t.Fatal(out)
+	}
+	if out += string(redact.push(nil, true)); out != "a [key] b sec" {
+		t.Fatal("The held tail must be released at the end", out)
 	}
 }

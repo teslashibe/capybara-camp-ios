@@ -27,6 +27,13 @@ func codexTurn(connection turnConnection, request conversationRequest, controls 
 	implementation := request.Mode == "implementation"
 	params := map[string]any{"threadId": session.SessionID, "cwd": session.CWD, "sandbox": "read-only", "approvalPolicy": "on-request", "config": codexChatConfig(config, request.grant),
 		"developerInstructions": "This is a chat-only preview. Answer directly. Only the Camp context read tool, when configured, is permitted; do not run project tools or delegate work."}
+	if request.NewSession {
+		// thread/start keeps developer instructions in the thread for good,
+		// so a chat-only line here would follow every later implementation
+		// turn. The read-only sandbox and disabled tools keep this turn chat
+		// only.
+		delete(params, "developerInstructions")
+	}
 	if request.grant != nil {
 		params["developerInstructions"] = str(params["developerInstructions"]) + request.grant.instructions()
 	}

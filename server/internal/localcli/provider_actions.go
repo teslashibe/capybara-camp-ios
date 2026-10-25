@@ -15,16 +15,19 @@ import (
 
 // providerRequest is the stdin JSON of every provider-* action. Keys arrive
 // only here, are used for the duration of the action and are never stored.
+// KeyAccount names the Keychain account a key for an existing profile came
+// from; it must still be the profile's account.
 type providerRequest struct {
-	Profile string            `json:"profile"`
-	Draft   *providerDraft    `json:"draft"`
-	Preset  string            `json:"preset"`
-	Name    string            `json:"name"`
-	BaseURL string            `json:"base_url"`
-	Headers map[string]string `json:"headers"`
-	Key     string            `json:"key"`
-	Model   string            `json:"model"`
-	Models  []string          `json:"models"`
+	Profile    string            `json:"profile"`
+	KeyAccount string            `json:"key_account"`
+	Draft      *providerDraft    `json:"draft"`
+	Preset     string            `json:"preset"`
+	Name       string            `json:"name"`
+	BaseURL    string            `json:"base_url"`
+	Headers    map[string]string `json:"headers"`
+	Key        string            `json:"key"`
+	Model      string            `json:"model"`
+	Models     []string          `json:"models"`
 }
 
 type providerDraft struct {
@@ -63,12 +66,17 @@ func (a *App) providerAction(ctx context.Context, action string, input io.Reader
 	case "provider-models":
 		return a.providerModels(ctx, r)
 	case "provider-remove":
-		root, _, err := a.managedProviderHome(r.Profile)
+		// A damaged record still marks the home as Camp's, so it can be
+		// removed too.
+		root, err := a.providerHomePath(r.Profile)
+		if err == nil && !isFile(filepath.Join(root, providerRecordFile)) {
+			err = errors.New("Camp only changes provider profiles it created")
+		}
 		if err != nil {
 			return nil, err
 		}
 		// Unregister only. Sessions and the home stay, and Codex can still
-		// load the config Camp wrote there.
+		// load the config Camp wrote there for a Terminal resume.
 		for _, name := range []string{providerRecordFile, providerModelsFile} {
 			if err := os.Remove(filepath.Join(root, name)); err != nil && !os.IsNotExist(err) {
 				return nil, errors.New("Camp couldn't remove this provider profile")
@@ -112,6 +120,17 @@ func newProviderRecord(presetID, name, baseURL string, headers map[string]string
 	return record, nil
 }
 
+// errProviderChanged refuses a key read for a profile whose record changed
+// since the app listed it, so the key never follows a rewritten endpoint.
+var errProviderChanged = errors.New("This provider profile changed. Open Model providers to check it")
+
+func keyMatchesRecord(r providerRequest, record providerRecord) error {
+	if r.Key != "" && r.KeyAccount != record.KeyAccount {
+		return errProviderChanged
+	}
+	return nil
+}
+
 func (a *App) checkProviderRequest(ctx context.Context, r providerRequest) (ProviderCheck, error) {
 	var record providerRecord
 	root := a.Config.Home
@@ -119,6 +138,9 @@ func (a *App) checkProviderRequest(ctx context.Context, r providerRequest) (Prov
 	case r.Profile != "" && r.Draft == nil:
 		var err error
 		if root, record, err = a.managedProviderHome(r.Profile); err != nil {
+			return ProviderCheck{}, err
+		}
+		if err = keyMatchesRecord(r, record); err != nil {
 			return ProviderCheck{}, err
 		}
 		if r.Model == "" {
@@ -205,6 +227,9 @@ func (a *App) saveProvider(ctx context.Context, r providerRequest) (map[string]a
 		if root, record, err = a.managedProviderHome(r.Profile); err != nil {
 			return nil, err
 		}
+		if err = keyMatchesRecord(r, record); err != nil {
+			return nil, err
+		}
 		if r.Preset != "" && r.Preset != record.Preset {
 			return nil, errors.New("A profile's provider can't change. Add a new profile instead")
 		}
@@ -270,7 +295,7 @@ func (a *App) saveProvider(ctx context.Context, r providerRequest) (map[string]a
 		}
 		created = true
 	}
-	record.KeyAccount = record.ProviderID + "@" + root
+	record.KeyAccount = providerKeyAccount(record, root)
 	if err := writeProviderProfile(root, &record, selected, created); err != nil {
 		if created {
 			_ = os.RemoveAll(root)
@@ -283,6 +308,9 @@ func (a *App) saveProvider(ctx context.Context, r providerRequest) (map[string]a
 func (a *App) providerModels(ctx context.Context, r providerRequest) (map[string]any, error) {
 	root, record, err := a.managedProviderHome(r.Profile)
 	if err != nil {
+		return nil, err
+	}
+	if err := keyMatchesRecord(r, record); err != nil {
 		return nil, err
 	}
 	if record.Preset != "custom" && r.Key == "" {
@@ -310,5 +338,5 @@ func (a *App) providerModels(ctx context.Context, r providerRequest) (map[string
 	for _, model := range readProviderCatalog(root) {
 		ids = append(ids, model.ID)
 	}
-	return map[string]any{"profile": providerProfile(root, record), "candidates": capCandidates(models), "selected": ids}, nil
+	return map[string]any{"profile": providerProfile(root, record), "candidates": candidateList(models), "selected": ids}, nil
 }
