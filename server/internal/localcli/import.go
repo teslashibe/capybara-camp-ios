@@ -196,7 +196,7 @@ func detectProvider(root string) string {
 
 func makeSession(source Source, id, title, cwd, path string, updated float64) Session {
 	return Session{ID: source.ID + ":" + id, SessionID: id, Provider: source.Provider, SourceID: source.ID, SourceLabel: source.Label,
-		Root: source.Root, Title: titleFor(title), CWD: cwd, Path: path, Updated: updated}
+		Root: source.Root, Title: titleFor(title), CWD: cwd, Path: path, Updated: updated, Backend: source.Backend}
 }
 
 func (a *App) sources() ([]Source, []string, error) {
@@ -244,7 +244,13 @@ func (a *App) sources() ([]Source, []string, error) {
 		if filepath.Dir(root) != a.Config.Home {
 			label = filepath.Base(filepath.Dir(root)) + "/" + label
 		}
-		result = append(result, Source{ID: provider + ":" + root, Provider: provider, Root: root, Label: label})
+		source := Source{ID: provider + ":" + root, Provider: provider, Root: root, Label: label}
+		// A Camp-managed provider profile shows its own name; the provider
+		// stays Codex. A damaged record keeps the folder name.
+		if record, err := readProviderRecord(root); provider == "Codex" && err == nil && record != nil {
+			source.Label, source.Backend = record.Name, record.backend()
+		}
+		result = append(result, source)
 	}
 	return result, saved, nil
 }

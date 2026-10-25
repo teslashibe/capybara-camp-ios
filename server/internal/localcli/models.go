@@ -63,7 +63,13 @@ func modelsFor(source Source) []Model {
 	var cache struct {
 		Models []map[string]any `json:"models"`
 	}
-	if readJSON(filepath.Join(source.Root, "models_cache.json"), &cache) != nil {
+	// Provider profiles never get Codex's models_cache.json. Their catalog is
+	// the same ModelInfo file Codex loads with model_catalog_json.
+	catalog := "models_cache.json"
+	if isFile(filepath.Join(source.Root, providerRecordFile)) {
+		catalog = providerModelsFile
+	}
+	if readJSON(filepath.Join(source.Root, catalog), &cache) != nil {
 		return result
 	}
 	for _, entry := range cache.Models {

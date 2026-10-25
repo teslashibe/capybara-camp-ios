@@ -38,30 +38,32 @@ func NewIsolated(c config.Local) *App { return &App{Config: c, isolated: true} }
 func NewConfined(c config.Local) *App { return &App{Config: c, isolated: true, confined: true} }
 
 type Source struct {
-	ID       string `json:"id"`
-	Provider string `json:"provider"`
-	Root     string `json:"root"`
-	Label    string `json:"label"`
-	Count    int    `json:"count"`
+	ID       string         `json:"id"`
+	Provider string         `json:"provider"`
+	Root     string         `json:"root"`
+	Label    string         `json:"label"`
+	Count    int            `json:"count"`
+	Backend  *SourceBackend `json:"backend,omitempty"`
 }
 
 type Session struct {
-	ID          string  `json:"id"`
-	SessionID   string  `json:"sessionID"`
-	Provider    string  `json:"provider"`
-	SourceID    string  `json:"sourceID"`
-	SourceLabel string  `json:"sourceLabel"`
-	Root        string  `json:"root"`
-	Title       string  `json:"title"`
-	CWD         string  `json:"cwd"`
-	Updated     float64 `json:"updated"`
-	Path        string  `json:"path"`
-	AccountID   string  `json:"accountID"`
-	Archived    bool    `json:"archived"`
-	Model       string  `json:"model"`
-	Effort      string  `json:"effort,omitempty"`
-	Speed       string  `json:"speed,omitempty"`
-	IsSubagent  bool    `json:"isSubagent,omitempty"`
+	ID          string         `json:"id"`
+	SessionID   string         `json:"sessionID"`
+	Provider    string         `json:"provider"`
+	SourceID    string         `json:"sourceID"`
+	SourceLabel string         `json:"sourceLabel"`
+	Root        string         `json:"root"`
+	Title       string         `json:"title"`
+	CWD         string         `json:"cwd"`
+	Updated     float64        `json:"updated"`
+	Path        string         `json:"path"`
+	AccountID   string         `json:"accountID"`
+	Archived    bool           `json:"archived"`
+	Model       string         `json:"model"`
+	Effort      string         `json:"effort,omitempty"`
+	Speed       string         `json:"speed,omitempty"`
+	IsSubagent  bool           `json:"isSubagent,omitempty"`
+	Backend     *SourceBackend `json:"backend,omitempty"`
 }
 
 type Message struct {
@@ -115,6 +117,9 @@ func (a *App) Run(ctx context.Context, action string, input io.Reader) (any, err
 	}
 	if action == "transfer-fences" {
 		return a.transferFences(ctx)
+	}
+	if strings.HasPrefix(action, "provider-") {
+		return a.providerAction(ctx, action, input)
 	}
 	if action == "discover" {
 		if err := ctx.Err(); err != nil {

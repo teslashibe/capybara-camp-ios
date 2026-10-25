@@ -1,0 +1,283 @@
+{
+ "data": [
+  {
+   "context_length": 1000000,
+   "created": 1791849600,
+   "id": "gemini-4-argon",
+   "model_spec": {
+    "availableContextTokens": 1000000,
+    "maxCompletionTokens": 65536,
+    "capabilities": {
+     "optimizedForCode": false,
+     "quantization": "not-available",
+     "supportsAudioInput": true,
+     "supportsFunctionCalling": true,
+     "supportsLogProbs": false,
+     "supportsMultipleImages": false,
+     "supportsReasoning": true,
+     "supportsReasoningEffort": false,
+     "supportsResponseSchema": true,
+     "supportsTeeAttestation": false,
+     "supportsE2EE": false,
+     "supportsVideoInput": true,
+     "supportsVision": true,
+     "supportsWebSearch": true,
+     "supportsXSearch": false
+    },
+    "description": "Gemini 4 Argon is Google's frontier model for complex workflows across software engineering, enterprise knowledge work, and cybersecurity defense, with a unifie...",
+    "name": "Gemini 4 Argon",
+    "offline": false,
+    "privacy": "anonymized",
+    "traits": []
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "text"
+  },
+  {
+   "context_length": 1000000,
+   "created": 1781568000,
+   "id": "zai-org-glm-5-2",
+   "model_spec": {
+    "availableContextTokens": 1000000,
+    "maxCompletionTokens": 131072,
+    "capabilities": {
+     "optimizedForCode": true,
+     "quantization": "fp8",
+     "supportsAudioInput": false,
+     "supportsFunctionCalling": true,
+     "supportsLogProbs": false,
+     "supportsMultipleImages": false,
+     "supportsReasoning": true,
+     "supportsReasoningEffort": true,
+     "reasoningEffortOptions": [
+      "none",
+      "high",
+      "max"
+     ],
+     "defaultReasoningEffort": "max",
+     "supportsResponseSchema": true,
+     "supportsTeeAttestation": false,
+     "supportsE2EE": false,
+     "supportsVideoInput": false,
+     "supportsVision": false,
+     "supportsWebSearch": true,
+     "supportsXSearch": false
+    },
+    "description": "GLM-5.2 is the next-generation large language model developed by Zhiyuan AI, featuring significantly enhanced reasoning capabilities, improved instruction follo...",
+    "name": "GLM 5.2",
+    "modelSource": "https://huggingface.co/zai-org/GLM-5.2",
+    "offline": false,
+    "privacy": "private",
+    "traits": [
+     "default",
+     "function_calling_default"
+    ]
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "text"
+  },
+  {
+   "context_length": 256000,
+   "created": 1769472000,
+   "id": "qwen3-coder-480b-a35b-instruct-turbo",
+   "model_spec": {
+    "availableContextTokens": 256000,
+    "maxCompletionTokens": 65536,
+    "capabilities": {
+     "optimizedForCode": true,
+     "quantization": "fp8",
+     "supportsAudioInput": false,
+     "supportsFunctionCalling": true,
+     "supportsLogProbs": true,
+     "supportsMultipleImages": false,
+     "supportsReasoning": false,
+     "supportsReasoningEffort": false,
+     "supportsResponseSchema": true,
+     "supportsTeeAttestation": false,
+     "supportsE2EE": false,
+     "supportsVideoInput": false,
+     "supportsVision": false,
+     "supportsWebSearch": true,
+     "supportsXSearch": false
+    },
+    "description": "Turbo variant of Qwen3 Coder 480B, optimized for faster inference on code tasks.",
+    "name": "Qwen 3 Coder 480B Turbo",
+    "modelSource": "https://huggingface.co/Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo",
+    "offline": false,
+    "privacy": "private",
+    "traits": []
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "text"
+  },
+  {
+   "context_length": 256000,
+   "created": 1781308800,
+   "id": "kimi-k2-7-code",
+   "model_spec": {
+    "availableContextTokens": 256000,
+    "maxCompletionTokens": 65536,
+    "capabilities": {
+     "optimizedForCode": true,
+     "quantization": "int4",
+     "supportsAudioInput": false,
+     "supportsFunctionCalling": true,
+     "supportsLogProbs": false,
+     "supportsMultipleImages": true,
+     "maxImages": 10,
+     "supportsReasoning": true,
+     "supportsReasoningEffort": true,
+     "reasoningEffortOptions": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoningEffort": "high",
+     "supportsResponseSchema": true,
+     "supportsTeeAttestation": false,
+     "supportsE2EE": false,
+     "supportsVideoInput": false,
+     "supportsVision": true,
+     "supportsWebSearch": true,
+     "supportsXSearch": false
+    },
+    "description": "Kimi K2.7 Code is Moonshot AI's coding-focused agentic model built on Kimi K2.6, with 1T total parameters and 32B active parameters. It always operates in think...",
+    "name": "Kimi K2.7 Code",
+    "modelSource": "https://huggingface.co/moonshotai/Kimi-K2.7-Code",
+    "offline": false,
+    "privacy": "private",
+    "traits": []
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "text"
+  },
+  {
+   "context_length": 1000000,
+   "created": 1786665600,
+   "id": "deepseek-v4-pro-0813",
+   "model_spec": {
+    "availableContextTokens": 1000000,
+    "maxCompletionTokens": 32768,
+    "capabilities": {
+     "optimizedForCode": true,
+     "quantization": "not-available",
+     "supportsAudioInput": false,
+     "supportsFunctionCalling": true,
+     "supportsLogProbs": false,
+     "supportsMultipleImages": false,
+     "supportsReasoning": true,
+     "supportsReasoningEffort": true,
+     "reasoningEffortOptions": [
+      "none",
+      "low",
+      "high",
+      "max"
+     ],
+     "defaultReasoningEffort": "high",
+     "supportsResponseSchema": true,
+     "supportsTeeAttestation": false,
+     "supportsE2EE": false,
+     "supportsVideoInput": false,
+     "supportsVision": false,
+     "supportsWebSearch": true,
+     "supportsXSearch": false
+    },
+    "description": "DeepSeek V4 Pro is a 1.6T-parameter Mixture-of-Experts model with 49B active parameters and a 1M-token context window. Built for advanced reasoning, coding, and...",
+    "name": "DeepSeek V4 Pro 0813",
+    "modelSource": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro-0813",
+    "offline": false,
+    "privacy": "private",
+    "traits": [
+     "default_code"
+    ]
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "text"
+  },
+  {
+   "context_length": 524288,
+   "created": 1781568000,
+   "id": "e2ee-glm-5-2-p",
+   "model_spec": {
+    "availableContextTokens": 524288,
+    "maxCompletionTokens": 32768,
+    "capabilities": {
+     "optimizedForCode": true,
+     "quantization": "not-available",
+     "supportsAudioInput": false,
+     "supportsFunctionCalling": true,
+     "supportsLogProbs": false,
+     "supportsMultipleImages": false,
+     "supportsReasoning": true,
+     "supportsReasoningEffort": true,
+     "reasoningEffortOptions": [
+      "none",
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoningEffort": "low",
+     "supportsResponseSchema": false,
+     "supportsTeeAttestation": true,
+     "supportsE2EE": true,
+     "supportsVideoInput": false,
+     "supportsVision": false,
+     "supportsWebSearch": true,
+     "supportsXSearch": false
+    },
+    "description": "GLM 5.2 running in a Trusted Execution Environment (TEE). Z.AI's flagship model for long-horizon tasks with enhanced reasoning and project-level engineering con...",
+    "name": "GLM 5.2",
+    "modelSource": "https://huggingface.co/zai-org/GLM-5.2",
+    "offline": false,
+    "privacy": "private",
+    "traits": []
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "text"
+  },
+  {
+   "context_length": 2000000,
+   "created": 1773273600,
+   "id": "grok-4-20-multi-agent",
+   "model_spec": {
+    "availableContextTokens": 2000000,
+    "maxCompletionTokens": 128000,
+    "capabilities": {
+     "optimizedForCode": false,
+     "quantization": "not-available",
+     "supportsAudioInput": false,
+     "supportsFunctionCalling": false,
+     "supportsLogProbs": false,
+     "supportsMultipleImages": true,
+     "maxImages": 10,
+     "supportsReasoning": true,
+     "supportsReasoningEffort": false,
+     "supportsResponseSchema": true,
+     "supportsTeeAttestation": false,
+     "supportsE2EE": false,
+     "supportsVideoInput": false,
+     "supportsVision": true,
+     "supportsWebSearch": true,
+     "supportsXSearch": true
+    },
+    "description": "Grok 4.20 Multi-Agent is a variant of xAI Grok 4.20 designed for collaborative, agent-based workflows. Multiple agents operate in parallel to conduct deep resea...",
+    "name": "Grok 4.20 Multi-Agent",
+    "modelSource": "https://x.ai/api",
+    "offline": false,
+    "privacy": "private",
+    "traits": []
+   },
+   "object": "model",
+   "owned_by": "venice.ai",
+   "type": "text"
+  }
+ ],
+ "object": "list",
+ "type": "text"
+}

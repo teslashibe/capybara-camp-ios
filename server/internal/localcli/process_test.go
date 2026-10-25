@@ -23,6 +23,15 @@ func TestMain(m *testing.M) {
 	if mode == "" {
 		os.Exit(m.Run())
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		version := os.Getenv("CAMP_LOCAL_TEST_CODEX_VERSION")
+		if version == "" {
+			version = "0.163.0"
+		}
+		fmt.Println("codex-cli " + version)
+		os.Exit(0)
+	}
+	captureFixture(map[string]any{"kind": "launch", "args": os.Args[1:], "environment": os.Environ()})
 	switch mode {
 	case "reply":
 		fmt.Print(os.Getenv("CAMP_LOCAL_TEST_REPLY"))
@@ -89,6 +98,20 @@ func TestMain(m *testing.M) {
 		os.Exit(3)
 	}
 	os.Exit(0)
+}
+
+// captureFixture appends one JSON line for the parent test to inspect.
+func captureFixture(value map[string]any) {
+	path := os.Getenv("CAMP_LOCAL_TEST_CAPTURE")
+	if path == "" {
+		return
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		os.Exit(6)
+	}
+	defer file.Close()
+	_ = json.NewEncoder(file).Encode(value)
 }
 
 func providerFixture(t *testing.T, mode string) *App {
