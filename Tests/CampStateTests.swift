@@ -60,6 +60,16 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(store.filtered.map(\.id) == [a.id])
         store.sourceFilter = "all"; store.search = "APPLE"
         precondition(store.filtered.map(\.id) == [a.id])
+        // Sidebar filters show the board they narrow; Clear filters resets every one.
+        store.view = "Chat"; store.showBoard(project: "inbox")
+        precondition(store.view == "Board" && store.projectFilter == "inbox" && store.filtersActive)
+        store.clearFilters()
+        precondition(!store.filtersActive && store.search.isEmpty && store.projectFilter == "all" && store.filtered.count == 2)
+        store.search = "APPLE"
+        let projects = (1...5).map { CampProject(id: "p\($0)", name: "Project \($0)") } + [CampProject(id: "old", name: "Old", archived: true)]
+        precondition(ProjectSidebar.shown(projects, prefix: "local:", selected: "all", all: false).map(\.id) == ["p1", "p2", "p3"])
+        precondition(ProjectSidebar.shown(projects, prefix: "local:", selected: "all", all: true).map(\.id) == ["p1", "p2", "p3", "p4", "p5"])
+        precondition(ProjectSidebar.shown(projects, prefix: "local:", selected: "local:p5", all: false).map(\.id) == ["p1", "p2", "p3", "p5"])
         store.search = "work"
         precondition(store.filtered.map(\.id) == [b.id])
         precondition(store.stage(a) == .ready && store.stage(b) == .done)

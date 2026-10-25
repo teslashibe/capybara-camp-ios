@@ -698,6 +698,14 @@ final class TranscriptWatch {
         for plan in planning.tickets { stages[plan.id] = plan.stage }
     }
     func projectsChanged() { filterRevision += 1; objectWillChange.send() }
+    // Sidebar filters and search narrow the board, so choosing one shows it.
+    func showBoard(source: String? = nil, project: String? = nil) {
+        if let source { sourceFilter = source }
+        if let project { projectFilter = project }
+        view = "Board"
+    }
+    var filtersActive: Bool { !search.isEmpty || sourceFilter != "all" || projectFilter != "all" }
+    func clearFilters() { search = ""; sourceFilter = "all"; projectFilter = "all" }
     var recentSessions: [CampSession] {
         if cachedRecentRevision == filterRevision && cachedRecentType == recentType { return cachedRecent }
         let type = recentType
@@ -1565,7 +1573,7 @@ struct RootView: View {
                     } label: { CampIconLabel(symbol: "plus") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Add profile")
                 }
                 ForEach(store.sources) { source in
-                    Button { store.sourceFilter = source.id } label: {
+                    Button { store.showBoard(source: source.id) } label: {
                         HStack(alignment: .top, spacing: 7) {
                             // A model provider profile shows the Codex mark beside its own name.
                             if source.backend != nil { ProviderMark(provider: source.provider, size: 12, muted: true).padding(.top, 1) }
@@ -1592,7 +1600,7 @@ struct RootView: View {
         }.padding(22).frame(width: 224).frame(maxHeight: .infinity).background(Color(hex: CampPalette.sidebar))
     }
     func sourceButton(_ title: String, id: String, icon: String, count: Int) -> some View {
-        Button { store.sourceFilter = id } label: {
+        Button { store.showBoard(source: id) } label: {
             HStack {
                 if id == "Codex" || id == "Claude" { ProviderMark(provider: id, size: 18) }
                 else { Image(systemName: icon).frame(width: 18) }
@@ -1628,6 +1636,8 @@ struct RootView: View {
                 }
                 Spacer()
                 HStack { Image(systemName: "magnifyingglass"); TextField("Find a session or project", text: $store.search).textFieldStyle(.plain) }.font(.system(size: 12)).foregroundStyle(campMuted).padding(9).frame(width: 255).background(.white.opacity(0.8)).clipShape(RoundedRectangle(cornerRadius: 8))
+                    // Results appear on the board, so searching from a chat opens it.
+                    .onChange(of: store.search) { _, value in if !value.isEmpty && store.view != "Board" { store.view = "Board" } }
             }
         }.padding(25)
     }
@@ -1635,6 +1645,7 @@ struct RootView: View {
         store.view == "Board" ? "Your Camp for big ideas" : store.selectedChild?.name ?? store.sharedPlanResult?.title ?? store.selected?.title ?? "Choose a session"
     }
     private var headerSubtitle: String {
+        if store.view == "Board" && store.filtersActive { return "\(store.filtered.count.formatted()) of \(store.visibleSessions.count.formatted()) sessions · Filtered" }
         if store.view == "Board" { return "\(store.filtered.count.formatted()) \(store.filtered.count == 1 ? "session" : "sessions") · Pick up where you left off" }
         if store.selectedChild != nil { return "Subagent of \(store.selected?.title ?? "")" }
         guard store.sharedPlanResult == nil else { return "Planning · Shared Camp" }
@@ -1651,7 +1662,18 @@ struct BoardView: View {
                 ForEach(Stage.allCases, id: \.self) { stage in BoardColumn(store: store, stage: stage) }
             }.padding(.horizontal, 25).padding(.bottom, 25)
         }
-        .overlay { if store.sessions.isEmpty { VStack(spacing: 14) { Mascot(size: 120); Text(store.importing ? "Gathering your sessions…" : "Your camp is ready").font(.title3); Text("Add a local Codex or Claude folder to get started").foregroundStyle(campMuted); Button("Add a source") { store.addSource() } } } }
+        .overlay {
+            if store.sessions.isEmpty { VStack(spacing: 14) { Mascot(size: 120); Text(store.importing ? "Gathering your sessions…" : "Your camp is ready").font(.title3); Text("Add a local Codex or Claude folder to get started").foregroundStyle(campMuted); Button("Add a source") { store.addSource() } } }
+            else if store.filtered.isEmpty {
+                // Sessions exist but the search or a sidebar filter hides them all.
+                VStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 22)).foregroundStyle(campMuted).accessibilityHidden(true)
+                    Text(store.search.isEmpty ? "No sessions match these filters" : "No sessions match “\(store.search)”").font(.system(size: 15, weight: .medium))
+                    Text("Clear the search and sidebar filters to see all sessions").font(.system(size: 12)).foregroundStyle(campMuted)
+                    Button("Clear filters") { store.clearFilters() }.padding(.top, 4)
+                }.padding(24).background(campCream, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
     }
 }
 struct BoardColumn: View {
@@ -1670,7 +1692,7 @@ struct BoardColumn: View {
                         else { SessionCard(store: store, session: s) }
                     }
                     if items.count > count { Button("Show 50 more") { count += 50 }.font(.system(size: 11)).padding(8) }
-                    if items.isEmpty { VStack(spacing: 10) { Image(systemName: stage == .done ? "leaf" : "tray"); Text("Room for another capybara").font(.system(size: 11)) }.foregroundStyle(campMuted).padding(.vertical, 35).frame(maxWidth: .infinity) }
+                    if items.isEmpty && !store.filtered.isEmpty { VStack(spacing: 10) { Image(systemName: stage == .done ? "leaf" : "tray"); Text("Room for another capybara").font(.system(size: 11)) }.foregroundStyle(campMuted).padding(.vertical, 35).frame(maxWidth: .infinity) }
                 }.padding(2)
             }
         }.padding(12).frame(width: 245).frame(maxHeight: .infinity).background(Color(hex: 0xEEEDE5).opacity(0.75)).clipShape(RoundedRectangle(cornerRadius: 14))
