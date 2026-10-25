@@ -252,6 +252,8 @@ move, so an edit after review requires a fresh copy and review.
 
 Once the cloud is ready, choose **Pause and check** on the original Mac.
 Camp checks that the provider has stopped and the selected files still match.
+If the session, workspace or hold changes before the move, choose
+**Cancel and review again** to start over from file selection.
 Review the destination permissions, then choose **Move to cloud**. The ticket
 keeps its main conversation and saved child transcripts as imported context.
 The cloud agent can read both through the Camp context tool. File attachments,

@@ -17,6 +17,7 @@ struct TransferReviewView: View {
     @State private var previewPath: String?
     @State private var previewText = ""
     @State private var confirmNoChanges = false
+    @State private var reviewAgain = false
     private var job: TransferReviewJob? { transfer.job?.session.id==session.id ? transfer.job : nil }
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
@@ -95,9 +96,12 @@ struct TransferReviewView: View {
             if !transfer.error.isEmpty {
                 Text(transfer.error).font(.caption).foregroundStyle(.orange)
                 if job==nil {Button(action:back){Label("Back",systemImage:"chevron.left")}}
-                Button("Retry") {
-                    if job==nil {Task{await transfer.inspect(local,repository:repositoryName,ref:input?.ref ?? "")}} else {transfer.retry()}
-                }.disabled(transfer.working)
+                // Retrying a failure that needs a new review repeats it; the phase offers that instead.
+                if job?.phase != "blocked" || job?.needsNewReview != true {
+                    Button("Retry") {
+                        if job==nil {Task{await transfer.inspect(local,repository:repositoryName,ref:input?.ref ?? "")}} else {transfer.retry()}
+                    }.disabled(transfer.working)
+                }
             }
         }
         .task {
@@ -107,6 +111,8 @@ struct TransferReviewView: View {
         }
         // Every selectable change starts selected; a new inspection starts over.
         .onChange(of:transfer.changes,initial:true) {_,changes in selected=Set(changes?.eligiblePaths ?? [])}
+        // Cancel and review again waits for the cancellation to settle before reading the files.
+        .onChange(of:reviewAgain && job?.phase=="cancelled" && !transfer.working) {_,ready in if ready {startOver()}}
         .popover(isPresented:Binding(get:{previewPath != nil},set:{if !$0 {previewPath=nil;previewText=""}})) {
             VStack(alignment:.leading,spacing:10) {
                 Text(previewPath ?? "Captured file").font(.headline)
@@ -151,9 +157,15 @@ struct TransferReviewView: View {
         case "committing":
             ProgressView("Confirming the move to cloud");cancelButton
         case "cancelling":ProgressView("Cancelling the transfer")
-        case "blocked":cancelButton
+        case "blocked":
+            if job.needsNewReview==true {
+                Button(transfer.cancelling ? "Cancelling…" : "Cancel and review again"){reviewAgain=true;Task{await transfer.cancel()}}
+                    .buttonStyle(.borderedProminent).disabled(transfer.cancelling)
+            } else {cancelButton}
         case "complete":Label("Runs in Cloud",systemImage:"checkmark.circle").foregroundStyle(campGreen)
-        case "cancelled":Label("Transfer cancelled · The source was kept",systemImage:"checkmark")
+        case "cancelled":
+            Label("Transfer cancelled · The session stays on this Mac",systemImage:"checkmark")
+            Button("Review again",action:startOver).disabled(transfer.working)
         default:EmptyView()
         }
     }
@@ -161,6 +173,11 @@ struct TransferReviewView: View {
     private func capture(_ changes:TransferChanges) {
         guard let input else{return}
         Task {await transfer.capture(local,session:session,input:input,paths:selected.sorted(),history:history,ancestor:changes.remoteBaseCommit,expectedHead:changes.baseCommit)}
+    }
+    /// Drop the finished review and read the project again, back at file selection.
+    private func startOver() {
+        reviewAgain=false
+        Task {await transfer.resetReview();await transfer.inspect(local,repository:repositoryName,ref:input?.ref ?? "")}
     }
     static func reviewedCount(_ count:Int)->String {
         count==0 ? "No local changes will move" : "\(count) reviewed project \(count==1 ? "change" : "changes")"

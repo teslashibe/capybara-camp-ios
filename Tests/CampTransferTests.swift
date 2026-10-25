@@ -25,6 +25,10 @@ import Foundation
         precondition(TransferSelectAllToggle.label(1)=="1 change" && TransferSelectAllToggle.label(3)=="All 3 changes")
         precondition(TransferReviewView.reviewedCount(0)=="No local changes will move" && TransferReviewView.reviewedCount(1)=="1 reviewed project change" && TransferReviewView.reviewedCount(2)=="2 reviewed project changes")
         precondition(TransferReviewView.noChangesMessage(1).hasSuffix("1 uncommitted change stays on this Mac") && TransferReviewView.noChangesMessage(4).hasSuffix("4 uncommitted changes stay on this Mac"))
+        for code in [400,403,404,409,422] {precondition(CampTransfer.needsNewReview(CampCloudError.server(code,"x")),"\(code) offered a retry that repeats it")}
+        precondition(CampTransfer.needsNewReview(CampError.message("The source hold ended. Cancel this transfer and review it again")))
+        precondition(!CampTransfer.needsNewReview(CampCloudError.server(401,"x")),"Signing in again must be able to resume")
+        precondition(!CampTransfer.needsNewReview(URLError(.networkConnectionLost)) && !CampTransfer.needsNewReview(CampCloudError.invalidResponse))
     }
     @MainActor static func main()async throws {
         selection()
@@ -101,6 +105,7 @@ import Foundation
             await source.endHold(ended)
             await until("Ended source hold stayed verified during permission review"){review.job?.phase=="blocked"}
             precondition(review.error.contains("source hold ended") && review.job?.handoff?.commitNonce==nil)
+            precondition(review.job?.needsNewReview==true,"An ended hold offered a retry that repeats it")
             await review.confirm(permissions:PermissionSettings(),approved:false)
             precondition(review.job?.phase=="blocked","An ended hold accepted confirmation")
             await review.cancel();await until("Ended hold could not be cancelled"){review.job?.phase=="cancelled"}
@@ -110,8 +115,10 @@ import Foundation
         let blocked=setup("blocked",reject)
         await blocked.capture(local,session:session,input:input,paths:[],history:history);await blocked.prepare()
         await until("Rejected transfer did not pause"){blocked.job?.phase=="blocked"}
+        precondition(blocked.job?.needsNewReview==true,"A conflict offered a retry instead of a new review")
         let original=await reject.counts();try await Task.sleep(for:.milliseconds(100));let later=await reject.counts();precondition(later==original)
         blocked.retry();await until("Explicit retry did not recover"){blocked.job?.phase=="ready"}
+        precondition(blocked.job?.needsNewReview==nil,"A resumed transfer kept its old failure")
         await blocked.cancel();await until("Cancellation did not finish"){blocked.job?.phase=="cancelled"}
         blocked.attach(scope:nil,credential:nil,transport:nil)
         let lost=TransferFixture(session);await lost.configure(lose:true)

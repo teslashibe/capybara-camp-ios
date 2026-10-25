@@ -87,6 +87,8 @@ struct TransferReviewJob: Codable, Sendable {
     var transfer: CloudTransfer?; var workspace: CloudWorkspace?; var handoff: CloudHandoff?
     var commitRevision: Int64?; var permissions: [String:String]?; var approved: Bool?
     var resumePhase: String?; var failure: String?
+    /// The blocked failure cannot clear for this reviewed package, so retrying repeats it.
+    var needsNewReview: Bool?
 }
 
 extension TransferCapture {
@@ -182,6 +184,15 @@ extension TransferCapture {
         default:error=failure.localizedDescription
         }
     }
+    /// A changed session, workspace or source hold, or a request the server refused,
+    /// fails the same way on every retry. Only a fresh review can get past it.
+    static func needsNewReview(_ failure:Error)->Bool {
+        switch failure {
+        case CampCloudError.server(let code,_):return [400,403,404,409,422].contains(code)
+        case is CampError:return true
+        default:return false
+        }
+    }
     func inspect(_ local:CampSession,repository:String="",ref:String="") async {
         guard !working,let c=connection else{return};working=true
         changes=nil;inspectionID=nil
@@ -265,7 +276,7 @@ extension TransferCapture {
     func retry() {
         Task {await mutate {j,c in
             guard j.phase=="blocked",let phase=j.resumePhase else{return}
-            var j=j;j.phase=phase;j.resumePhase=nil;j.failure=nil;try await self.save(j,c)
+            var j=j;j.phase=phase;j.resumePhase=nil;j.failure=nil;j.needsNewReview=nil;try await self.save(j,c)
         }}
     }
     private func mutate(_ operation:(TransferReviewJob,Connection)async throws->Void) async {
@@ -290,7 +301,7 @@ extension TransferCapture {
                         if case CampCloudError.server(let code,_) = error {fatal=[400,401,403,404,409,422].contains(code)}
                         else {fatal = !(error is URLError)}
                         if fatal,var value=self.job,value.phase != "blocked" {
-                            value.resumePhase=value.phase;value.phase="blocked";value.failure=self.error
+                            value.resumePhase=value.phase;value.phase="blocked";value.failure=self.error;value.needsNewReview=Self.needsNewReview(error)
                             do{try await self.save(value,c)}catch{self.fail(error,c)}
                         }
                     }
