@@ -58,6 +58,8 @@ else
 fi
 strip -S "$STAGED/Contents/MacOS/CapybaraCamp"
 cp -X Resources/capybara.png "$STAGED/Contents/Resources/"
+# Apache-2.0 asks for the notice beside the embedded Codex prompt.
+cp -X THIRD_PARTY_NOTICES.md "$STAGED/Contents/Resources/"
 for size in 16 32 128 256 512; do
   sips -s format png -z "$size" "$size" Resources/capybara.png --out "$WORK/AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
   twice=$((size * 2))

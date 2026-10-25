@@ -27,7 +27,7 @@ echo "build:$1" >> "$CAMP_RELEASE_TEST_LOG"
 if [ "$CAMP_RELEASE_TEST_FAIL" = source ]; then printf 'changed\n' > changed-source; fi
 mkdir -p "$CAMP_APP_PATH/Contents/MacOS" "$CAMP_APP_PATH/Contents/Resources"
 for file in CapybaraCamp camp-local; do printf 'fixture executable\n' > "$CAMP_APP_PATH/Contents/MacOS/$file"; chmod +x "$CAMP_APP_PATH/Contents/MacOS/$file"; done
-for file in AppIcon.icns capybara.png; do printf 'fixture resource\n' > "$CAMP_APP_PATH/Contents/Resources/$file"; done
+for file in AppIcon.icns capybara.png THIRD_PARTY_NOTICES.md; do printf 'fixture resource\n' > "$CAMP_APP_PATH/Contents/Resources/$file"; done
 plutil -create xml1 "$CAMP_APP_PATH/Contents/Info.plist"
 plutil -insert CFBundleIdentifier -string com.capybaracamp.app "$CAMP_APP_PATH/Contents/Info.plist"
 plutil -insert CFBundleExecutable -string CapybaraCamp "$CAMP_APP_PATH/Contents/Info.plist"

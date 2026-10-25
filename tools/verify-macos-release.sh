@@ -20,11 +20,11 @@ PLIST="$APP/Contents/Info.plist"
 # from entering a public archive, even when copied into an unexpected folder.
 while IFS= read -r -d '' file; do
   case "${file#"$APP/"}" in
-    Contents/Info.plist|Contents/MacOS/CapybaraCamp|Contents/MacOS/camp-local|Contents/Resources/AppIcon.icns|Contents/Resources/capybara.png|Contents/_CodeSignature/CodeResources|Contents/CodeResources) ;;
+    Contents/Info.plist|Contents/MacOS/CapybaraCamp|Contents/MacOS/camp-local|Contents/Resources/AppIcon.icns|Contents/Resources/capybara.png|Contents/Resources/THIRD_PARTY_NOTICES.md|Contents/_CodeSignature/CodeResources|Contents/CodeResources) ;;
     *) fail "unexpected bundle file" ;;
   esac
 done < <(find "$APP" -type f -print0)
-for resource in AppIcon.icns capybara.png; do [ -s "$APP/Contents/Resources/$resource" ] || fail "missing resource"; done
+for resource in AppIcon.icns capybara.png THIRD_PARTY_NOTICES.md; do [ -s "$APP/Contents/Resources/$resource" ] || fail "missing resource"; done
 for binary in CapybaraCamp camp-local; do
   [ -x "$APP/Contents/MacOS/$binary" ] || fail "missing executable"
   lipo "$APP/Contents/MacOS/$binary" -verify_arch arm64 x86_64
