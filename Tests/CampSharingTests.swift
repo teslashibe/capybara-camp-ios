@@ -201,7 +201,7 @@ actor ChangingHistoryFixture {
         // A model provider profile runs on the owner's own key, so it never takes teammates' requests.
         let keyedServer = PublishingFixture(scope: scope, actor: actor)
         let keyed = CampSharing(cache: try CampCache(directory: root.appendingPathComponent("provider-profile")), export: export)
-        let venice = CampSession(id: "Codex:/local/.codex-venice:fixture", sessionID: UUID().uuidString, provider: "Codex", sourceID: "Codex:/local/.codex-venice", sourceLabel: "Venice AI", root: "/local/.codex-venice", title: "Provider session", cwd: "/local/project", updated: 1, path: "", accountID: "", archived: false, model: "qwen3-coder", backend: ModelProviderBackend(preset: "venice", providerID: "venice", name: "Venice AI"))
+        let venice = CampSession(id: "Codex:/local/.codex-venice:fixture", sessionID: UUID().uuidString, provider: "Codex", sourceID: "Codex:/local/.codex-venice", sourceLabel: "Venice AI", root: "/local/.codex-venice", title: "Provider session", cwd: "/local/project", updated: 1, path: "", accountID: "", archived: false, model: "qwen3-coder", backend: ModelProviderBackend(preset: "venice", providerID: "venice", name: "Venice AI", keyAccount: "venice@/local/.codex-venice"))
         keyed.childCatalog = sharing.childCatalog
         keyed.localSession = { id in id == venice.id ? venice : nil }
         keyed.attach(scope: scope, actor: actor, transport: keyedServer)

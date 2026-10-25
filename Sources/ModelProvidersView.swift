@@ -7,9 +7,10 @@ func abbreviatedHome(_ path: String) -> String {
 }
 
 extension CampStore {
-    func showModelProviders(profile: String? = nil, replaceKey: Bool = false) {
+    func showModelProviders(profile: String? = nil, replaceKey: Bool = false, adding: Bool = false) {
         if let profile { modelProviders.selectedID = profile }
-        if replaceKey, let profile { modelProviders.replacingKey = profile; modelProviders.choosingModels = "" }
+        if replaceKey, let profile { modelProviders.replacingKey = profile; modelProviders.choosingModels = ""; modelProviders.editing = "" }
+        if adding { modelProviders.adding = true; modelProviders.selectedID = "" }
         sourceTab = "Models"
         // A sheet can't present another while it is still dismissing.
         guard newSessionSheet != nil else { sourceSheet = true; return }
@@ -22,7 +23,7 @@ extension CampStore {
     }
     func showMissingKey(_ missing: ModelProviderKeyMissing) {
         banner = missing.localizedDescription
-        bannerAction = CampBannerAction(message: banner, title: "Open Model providers") { [weak self] in
+        bannerAction = CampBannerAction(message: banner, title: "Add key") { [weak self] in
             self?.banner = ""
             self?.showModelProviders(profile: missing.profile, replaceKey: true)
         }
@@ -39,28 +40,25 @@ struct ModelProvidersView: View {
     @State private var model = ""
     @State private var key = ""
     @State private var replacement = ""
+    @State private var editName = ""
+    @State private var editURL = ""
+    @State private var editHeaders = ""
+    @State private var editKey = ""
     @State private var removing: ProviderProfile?
 
     init(store: CampStore) { self.store = store; self.providers = store.modelProviders }
 
+    private var showsAddForm: Bool { providers.adding || providers.profiles.isEmpty }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Model providers").font(.headline)
-            Text("Run Codex with models from Venice AI, OpenRouter, Hugging Face or an endpoint you host. Each provider gets its own profile in the sidebar.")
+            Text("Run Codex with models from Venice AI, OpenRouter, Hugging Face or an endpoint you host, each in its own sidebar profile")
                 .font(.system(size: 12)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
             ForEach(providers.profiles) { profile in card(profile) }
-            if providers.adding || providers.profiles.isEmpty { addForm }
-            if !providers.working.isEmpty {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(providers.working) }.font(.system(size: 12)).foregroundStyle(campMuted)
-            }
-            if !providers.error.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label(providers.error, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
-                    if !providers.detail.isEmpty { Text(providers.detail).foregroundStyle(campMuted).padding(.leading, 22) }
-                }.font(.system(size: 12)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            } else if !providers.notice.isEmpty {
-                Label(providers.notice, systemImage: "checkmark.circle").font(.system(size: 12)).foregroundStyle(campGreen)
-            }
+            if showsAddForm { addForm }
+            // A message whose form is gone, such as after Remove.
+            if !providers.profiles.contains(where: { $0.profile == providers.focus }) && !(providers.focus.isEmpty && showsAddForm) { status(nil) }
         }.textFieldStyle(.roundedBorder)
             .task { await providers.refresh() }
             .confirmationDialog("Remove \(removing?.name ?? "this provider")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
@@ -69,37 +67,68 @@ struct ModelProvidersView: View {
                 }
                 Button("Cancel", role: .cancel) { removing = nil }
             } message: {
-                Text("Camp deletes the key from the Keychain. The sessions stay in \(removing.map { abbreviatedHome($0.profile) } ?? "the profile folder") and show as an ordinary Codex profile.")
+                if let profile = removing { Text(Self.removeMessage(profile)) }
             }
+    }
+
+    static func removeMessage(_ profile: ProviderProfile) -> String {
+        let folder = abbreviatedHome(profile.profile), provider = profile.problem == nil ? profile.providerName : "this provider"
+        return "Camp deletes its key from the Keychain. Its sessions stay in \(folder) and you can still read them, but they can't run again in Camp. Adding \(provider) again creates a new profile."
     }
 
     private func card(_ profile: ProviderProfile) -> some View {
         let selected = providers.selectedID == profile.profile
         return VStack(alignment: .leading, spacing: 12) {
-            Button {
+            CampPlainButton {
                 providers.selectedID = selected ? "" : profile.profile
-                providers.replacingKey = ""; providers.choosingModels = ""; replacement = ""
+                providers.replacingKey = ""; providers.choosingModels = ""; providers.editing = ""; replacement = ""
             } label: {
                 HStack(alignment: .top, spacing: 9) {
                     ProviderMark(provider: "Codex", size: 18)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(profile.name).font(.system(size: 13, weight: .medium))
-                        Text(profile.name == profile.providerName ? ModelProviders.count(profile.models.count) : "\(profile.providerName) · \(ModelProviders.count(profile.models.count))").font(.system(size: 11)).foregroundStyle(campMuted)
+                        Text(subtitle(profile)).font(.system(size: 11)).foregroundStyle(campMuted)
                     }
                     Spacer()
-                    keyStatus(profile)
+                    if profile.problem == nil { keyStatus(profile) }
                     Image(systemName: selected ? "chevron.up" : "chevron.down").font(.system(size: 9)).foregroundStyle(campMuted).padding(.top, 3)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("\(profile.name), \(profile.providerName)").accessibilityValue(selected ? "Expanded" : "Collapsed")
-            if selected { details(profile) }
+            }.accessibilityLabel(profile.name == profile.providerName || profile.problem != nil ? profile.name : "\(profile.name), \(profile.providerName)")
+                .accessibilityValue(Self.spokenState(profile, expanded: selected, keySaved: providers.hasKey(profile)))
+            if selected { if profile.problem == nil { details(profile) } else { damaged(profile) } }
+            if providers.showsStatus(for: profile.profile) { status(profile) }
         }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
             .background(.white.opacity(selected ? 0.9 : 0.7)).clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
+    private func subtitle(_ profile: ProviderProfile) -> String {
+        if profile.problem != nil { return "Damaged · \(abbreviatedHome(profile.profile))" }
+        let count = ModelProviders.count(profile.models.count)
+        return profile.name == profile.providerName ? count : "\(profile.providerName) · \(count)"
+    }
+
+    static func spokenState(_ profile: ProviderProfile, expanded: Bool, keySaved: Bool) -> String {
+        var parts = [expanded ? "Expanded" : "Collapsed"]
+        if profile.problem != nil { parts.append("damaged") }
+        else {
+            parts.append(ModelProviders.count(profile.models.count))
+            parts.append(keySaved ? "key saved" : profile.keyRequired ? "no key yet" : "no key")
+        }
+        return parts.joined(separator: ", ")
+    }
+
     private func keyStatus(_ profile: ProviderProfile) -> some View {
         let saved = providers.hasKey(profile)
-        return Label(saved ? "Key saved" : profile.keyRequired ? "Add a key" : "No key", systemImage: saved ? "checkmark.circle" : "key")
-            .font(.system(size: 11)).foregroundStyle(saved || !profile.keyRequired ? campMuted : Color.orange)
+        return Label(saved ? "Key saved" : profile.keyRequired ? "No key yet" : "No key", systemImage: saved ? "checkmark.circle" : "key")
+            .font(.system(size: 11)).foregroundStyle(saved || !profile.keyRequired ? campMuted : campWarning)
+    }
+
+    private func damaged(_ profile: ProviderProfile) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(profile.problem ?? "").font(.system(size: 12)).foregroundStyle(campWarning).fixedSize(horizontal: false, vertical: true)
+            info("Folder", abbreviatedHome(profile.profile), monospaced: true)
+            HStack { Spacer(); Button("Remove", role: .destructive) { removing = profile } }.font(.system(size: 12)).disabled(!providers.working.isEmpty)
+        }
     }
 
     private func details(_ profile: ProviderProfile) -> some View {
@@ -113,23 +142,52 @@ struct ModelProvidersView: View {
             }
             HStack(spacing: 8) {
                 Button("Choose models") {
-                    providers.replacingKey = ""; providers.choosingModels = profile.profile
+                    providers.replacingKey = ""; providers.editing = ""; providers.choosingModels = profile.profile
                     Task { await providers.loadCandidates(profile) }
                 }
                 Button("Refresh models") { Task { await providers.refreshModels(profile) } }
-                Button(providers.hasKey(profile) ? "Replace key" : "Add key") { providers.choosingModels = ""; providers.replacingKey = profile.profile; replacement = "" }
+                Button(providers.hasKey(profile) ? "Replace key" : "Add key") { providers.choosingModels = ""; providers.editing = ""; providers.replacingKey = profile.profile; replacement = "" }
+                Button("Edit") { beginEdit(profile) }
                 Spacer()
-                if let source = store.sources.first(where: { $0.id == profile.sourceID }) {
-                    Button("New session") { store.sourceSheet = false; Task { try? await Task.sleep(for: .milliseconds(350)); store.newSession(source.id) } }
-                }
+                if store.sources.contains(where: { $0.id == profile.sourceID }) { Button("New session") { startSession(profile) } }
                 Button("Remove", role: .destructive) { removing = profile }
             }.font(.system(size: 12)).disabled(!providers.working.isEmpty)
             if providers.replacingKey == profile.profile { keyForm(profile) }
+            if providers.editing == profile.profile { editForm(profile) }
             if providers.choosingModels == profile.profile, let candidates = providers.candidates[profile.profile] {
                 ProviderModelChooser(profile: profile, candidates: candidates, busy: !providers.working.isEmpty,
                     save: { ids in Task { await providers.saveModels(profile, ids: ids) } },
                     cancel: { providers.choosingModels = "" }).id(profile.profile + ":" + profile.modelsUpdatedAt)
             }
+        }
+    }
+
+    private func startSession(_ profile: ProviderProfile) {
+        store.sourceSheet = false
+        Task { try? await Task.sleep(for: .milliseconds(350)); store.newSession(profile.sourceID) }
+    }
+
+    // Progress, errors and notices for the form that started them.
+    @ViewBuilder private func status(_ profile: ProviderProfile?) -> some View {
+        let preset = profile.flatMap { ModelProviderPreset.named($0.preset) } ?? (profile == nil && providers.focus.isEmpty ? current : nil)
+        if !providers.working.isEmpty {
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text(providers.working) }.font(.system(size: 12)).foregroundStyle(campMuted)
+        } else if !providers.error.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(providers.error, systemImage: "exclamationmark.circle").foregroundStyle(campWarning)
+                if !providers.detail.isEmpty { Text(providers.detail).foregroundStyle(campMuted).padding(.leading, 22) }
+                if let preset, let url = preset.keysURL, ModelProviderPreset.dashboardErrors.contains(providers.error) {
+                    Link("Open \(preset.name) dashboard", destination: url).padding(.leading, 22)
+                }
+                if ModelProviderPreset.needsCodex(providers.error) { Link("Set up Codex", destination: ModelProviderPreset.codexSetupURL).padding(.leading, 22) }
+            }.font(.system(size: 12)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        } else if !providers.notice.isEmpty {
+            HStack(spacing: 10) {
+                Label(providers.notice, systemImage: "checkmark.circle").foregroundStyle(campGreen)
+                if let profile, providers.ready == profile.profile, store.sources.contains(where: { $0.id == profile.sourceID }) {
+                    Button("New session") { startSession(profile) }.controlSize(.small)
+                }
+            }.font(.system(size: 12))
         }
     }
 
@@ -140,18 +198,27 @@ struct ModelProvidersView: View {
         }.font(.system(size: 11))
     }
 
+    private func keyField(_ preset: ModelProviderPreset, text: Binding<String>, prompt: String, accessibility: String, submit: @escaping () -> Void) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            SecureField(prompt, text: text).accessibilityLabel(accessibility).onSubmit(submit)
+            if let url = preset.keysURL { Link("Get a key", destination: url).font(.system(size: 11)).fixedSize() }
+        }
+    }
+
     private func keyForm(_ profile: ProviderProfile) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let preset = ModelProviderPreset.named(profile.preset) ?? current
+        let blank = replacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: 8) {
             CampSettingsField("API key for \(profile.name)") {
-                SecureField(profile.keyRequired ? "Paste the new key" : "Optional for an endpoint on this Mac", text: $replacement)
-                    .accessibilityLabel("API key for \(profile.name)").onSubmit { replaceKey(profile) }
+                keyField(preset, text: $replacement, prompt: !profile.keyRequired ? "Optional for an endpoint on this Mac" : providers.hasKey(profile) ? "Paste the new key" : "Paste your key",
+                    accessibility: "API key for \(profile.name)") { if !blank && providers.working.isEmpty { replaceKey(profile) } }
             }
             Text("Camp checks the key with one short request before saving it").font(.system(size: 11)).foregroundStyle(campMuted)
             HStack {
                 Spacer()
                 Button("Cancel") { providers.replacingKey = ""; replacement = "" }
-                Button("Check and save key") { replaceKey(profile) }.buttonStyle(.borderedProminent).tint(campGreen)
-                    .disabled(replacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !providers.working.isEmpty)
+                Button("Check and save") { replaceKey(profile) }.buttonStyle(.borderedProminent).tint(campGreen)
+                    .disabled(blank || !providers.working.isEmpty)
             }.font(.system(size: 12))
         }.padding(12).background(campGreen.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 9))
     }
@@ -161,29 +228,81 @@ struct ModelProvidersView: View {
         Task { if await providers.replaceKey(profile, key: value) { replacement = "" } }
     }
 
+    private func beginEdit(_ profile: ProviderProfile) {
+        providers.replacingKey = ""; providers.choosingModels = ""; providers.editing = profile.profile
+        editName = profile.name; editURL = profile.baseURL; editHeaders = ModelProviders.headerText(profile.headers); editKey = ""
+    }
+
+    // A new URL moves the key to a new Keychain account, so a profile with a
+    // key needs it again.
+    private func editForm(_ profile: ProviderProfile) -> some View {
+        let custom = profile.preset == "custom"
+        let urlChanged = custom && editURL.trimmingCharacters(in: .whitespacesAndNewlines) != profile.baseURL
+        let needsKey = urlChanged && providers.hasKey(profile) && editKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let blankName = editName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
+            CampSettingsField("Name") { TextField(profile.providerName, text: $editName).accessibilityLabel("Name") }
+            if custom {
+                CampSettingsField("Base URL") { TextField("https://example.com/v1", text: $editURL).accessibilityLabel("Base URL") }
+                CampSettingsField("Headers") { headerEditor($editHeaders) }
+                CampSettingsField("API key") {
+                    SecureField(urlChanged && providers.hasKey(profile) ? "Paste the key for the new URL" : "Optional · Leave empty to keep the current key", text: $editKey).accessibilityLabel("API key")
+                }
+                Text("Changing the URL needs the key again, and Camp checks the endpoint before saving").font(.system(size: 11)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { providers.editing = "" }
+                Button("Save") { saveEdit(profile) }.buttonStyle(.borderedProminent).tint(campGreen)
+                    .disabled(blankName || needsKey || !providers.working.isEmpty)
+            }.font(.system(size: 12))
+        }.padding(12).background(campGreen.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+
+    private func saveEdit(_ profile: ProviderProfile) {
+        let parsed: [String: String]
+        do { parsed = profile.preset == "custom" ? try ModelProviders.headers(editHeaders) : [:] }
+        catch { providers.editing = profile.profile; providers.error = error.localizedDescription; providers.detail = ""; return }
+        let name = editName, url = editURL, value = editKey
+        Task { if await providers.edit(profile, name: name, baseURL: url, headers: parsed, key: value) { editKey = "" } }
+    }
+
+    private func headerEditor(_ text: Binding<String>) -> some View {
+        TextEditor(text: text).font(.system(size: 11, design: .monospaced)).scrollContentBackground(.hidden).frame(height: 54).padding(4).background(.white)
+            .clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(campInk.opacity(0.13)))
+            .overlay(alignment: .topLeading) {
+                if text.wrappedValue.isEmpty {
+                    Text("Optional · One Name: value per line").font(.system(size: 11)).foregroundStyle(campMuted).padding(.horizontal, 9).padding(.vertical, 4).allowsHitTesting(false)
+                }
+            }.accessibilityLabel("Headers")
+    }
+
     private var current: ModelProviderPreset { ModelProviderPreset.named(preset) ?? ModelProviderPreset.all[0] }
+    private var canAdd: Bool {
+        providers.working.isEmpty && (preset == "custom" ? !baseURL.trimmingCharacters(in: .whitespaces).isEmpty : !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
     private var addForm: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Add a provider").font(.system(size: 13, weight: .medium))
+            Text("Add a model provider").font(.system(size: 13, weight: .medium))
             CampSegmentedControl(options: ModelProviderPreset.all.map { ($0.id, $0.shortName) }, selection: $preset).accessibilityLabel("Provider")
-            CampSettingsField("Name") { TextField(current.name, text: $name).accessibilityLabel("Profile name") }
             if preset == "custom" {
                 CampSettingsField("Base URL") { TextField("https://example.com/v1", text: $baseURL).accessibilityLabel("Base URL") }
-                CampSettingsField("Headers") {
-                    TextField("Optional · One Name: value per line", text: $headers, axis: .vertical).lineLimit(1...4).accessibilityLabel("Headers")
-                }
-                CampSettingsField("Model ID") { TextField("Needed when the endpoint doesn't list its models", text: $model).accessibilityLabel("Model ID") }
             }
             CampSettingsField("API key") {
-                SecureField(preset == "custom" ? "Optional for an endpoint on this Mac" : "Paste your key", text: $key).accessibilityLabel("API key").onSubmit { add() }
+                keyField(current, text: $key, prompt: preset == "custom" ? "Optional for an endpoint on this Mac" : "Paste your key", accessibility: "API key") { if canAdd { add() } }
             }
-            Text(preset == "custom" ? "Camp checks the endpoint with one short request. Use HTTPS, or plain HTTP only for an endpoint on this Mac, and put the key in the key field, not a header." : current.keyHint + ". Camp checks it with one short request, then keeps it in this Mac's Keychain.")
+            Text(preset == "custom" ? "Use HTTPS, or plain HTTP only for an endpoint on this Mac, and put the key in the key field, not a header. Camp checks the endpoint with one short request." : current.keyHint + ". Camp checks it with one short request, then keeps it in this Mac's Keychain.")
                 .font(.system(size: 11)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+            CampSettingsField("Name (optional)") { TextField(current.name, text: $name).accessibilityLabel("Name (optional)") }
+            if preset == "custom" {
+                CampSettingsField("Headers") { headerEditor($headers) }
+                CampSettingsField("Model ID") { TextField("Needed when the endpoint doesn't list its models", text: $model).accessibilityLabel("Model ID") }
+            }
+            if providers.showsStatus(for: "") { status(nil) }
             HStack {
                 Spacer()
                 if !providers.profiles.isEmpty { Button("Cancel") { providers.adding = false; key = "" } }
-                Button("Check and save") { add() }.buttonStyle(.borderedProminent).tint(campGreen)
-                    .disabled(!providers.working.isEmpty || (preset != "custom" && key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || (preset == "custom" && baseURL.trimmingCharacters(in: .whitespaces).isEmpty))
+                Button("Check and save") { add() }.buttonStyle(.borderedProminent).tint(campGreen).disabled(!canAdd)
             }.font(.system(size: 12))
         }.padding(14).background(.white.opacity(0.7)).clipShape(RoundedRectangle(cornerRadius: 10))
             .onChange(of: preset) { _, _ in providers.error = ""; providers.detail = "" }
@@ -202,14 +321,17 @@ struct ModelProvidersView: View {
 
 }
 
-// The helper lists up to 40 tool-capable models, coding models first. The
-// first chosen model is the profile's default.
+// The helper lists every tool-capable model, best first; the user keeps up to
+// 40. The first chosen model is the profile's default.
 struct ProviderModelChooser: View {
     let profile: ProviderProfile
     let candidates: [ProviderModel]
     let busy: Bool
     let save: ([String]) -> Void
     let cancel: () -> Void
+    // The models chosen when the list opened lead it, so a long list never
+    // hides them; rows don't move while the user ticks them.
+    private let leading: [String]
     @State private var chosen: [String]
     @State private var defaultModel: String
     @State private var query = ""
@@ -218,12 +340,16 @@ struct ProviderModelChooser: View {
     init(profile: ProviderProfile, candidates: [ProviderModel], busy: Bool, save: @escaping ([String]) -> Void, cancel: @escaping () -> Void) {
         self.profile = profile; self.candidates = candidates; self.busy = busy; self.save = save; self.cancel = cancel
         let saved = profile.models.map(\.id)
-        _chosen = State(initialValue: saved.isEmpty ? ModelProviders.recommended(candidates) : saved)
-        _defaultModel = State(initialValue: saved.first ?? ModelProviders.recommended(candidates).first ?? "")
+        leading = saved.isEmpty ? ModelProviders.recommended(candidates) : saved
+        _chosen = State(initialValue: leading)
+        _defaultModel = State(initialValue: leading.first ?? "")
     }
 
-    // Saved models the provider no longer lists (or typed IDs) stay visible.
-    var options: [ProviderModel] { candidates + profile.models.filter { saved in !candidates.contains { $0.id == saved.id } } + typedOptions }
+    // Saved models the provider no longer lists, and typed IDs, stay visible.
+    var options: [ProviderModel] {
+        let all = candidates + profile.models.filter { saved in !candidates.contains { $0.id == saved.id } } + typedOptions
+        return leading.compactMap { id in all.first { $0.id == id } } + all.filter { !leading.contains($0.id) }
+    }
     private var typedOptions: [ProviderModel] {
         chosen.filter { id in !candidates.contains { $0.id == id } && !profile.models.contains { $0.id == id } }.map { ProviderModel(id: $0, label: $0) }
     }
@@ -238,7 +364,7 @@ struct ProviderModelChooser: View {
             HStack {
                 Text("Choose models").font(.system(size: 12, weight: .medium))
                 Spacer()
-                Text("\(chosen.count) chosen · up to \(ModelProviders.maximumModels)").font(.system(size: 11)).foregroundStyle(campMuted)
+                Text("\(chosen.count) chosen · up to \(ModelProviders.maximumModels) · \(candidates.count) available").font(.system(size: 11)).foregroundStyle(campMuted)
             }
             HStack(spacing: 8) {
                 HStack { Image(systemName: "magnifyingglass"); TextField("Find a model", text: $query).textFieldStyle(.plain) }
@@ -256,7 +382,7 @@ struct ProviderModelChooser: View {
             if profile.preset == "custom" {
                 HStack {
                     TextField("Add a model ID", text: $typed).onSubmit(addTyped)
-                    Button("Add", action: addTyped).disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty || chosen.count >= ModelProviders.maximumModels)
+                    Button("Add model ID", action: addTyped).disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty || chosen.count >= ModelProviders.maximumModels)
                 }.font(.system(size: 12))
             }
             HStack(alignment: .bottom) {
@@ -310,6 +436,6 @@ struct ProviderModelChooser: View {
 struct AddModelProviderButton: View {
     @ObservedObject var providers: ModelProviders
     var body: some View {
-        if !providers.adding && !providers.profiles.isEmpty { Button("Add provider") { providers.adding = true; providers.selectedID = "" } }
+        if !providers.adding && !providers.profiles.isEmpty { Button("Add a model provider") { providers.adding = true; providers.selectedID = "" } }
     }
 }

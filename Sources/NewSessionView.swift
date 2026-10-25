@@ -1,21 +1,29 @@
 import SwiftUI
 import AppKit
 
+// What the New session sheet holds, so leaving it to add a key and coming
+// back keeps what the user typed.
 struct NewSessionDraft: Identifiable, Equatable {
     let id = UUID()
     var sourceID: String
     var cwd: String
+    var model = ""
+    var prompt = ""
+    var editable = false
 }
 
 extension CampStore {
     // Any Codex profile can start a thread, model provider profiles included.
     // Claude still needs a session id before its first turn.
     var newSessionProfiles: [CampSource] { sources.filter { $0.provider == "Codex" } }
+    // "Can edit this folder": Codex works in the project with the sandbox
+    // limited to it, and asks the user before anything outside it.
+    static let newSessionEditPermissions = PermissionSettings(sandbox: "workspace-write", approval: "on-request", reviewer: "user")
     func newSession(_ sourceID: String? = nil) {
         let profiles = newSessionProfiles
         let current = selected.flatMap { $0.isCloud || $0.isPlan ? nil : $0 }
         let source = sourceID.flatMap { id in profiles.first { $0.id == id } } ?? current.flatMap { s in profiles.first { $0.id == s.sourceID } } ?? profiles.first
-        newSessionError = ""; newSessionNeedsKey = nil
+        newSessionError = ""; newSessionNeedsKey = nil; pendingNewSession = nil
         newSessionSheet = NewSessionDraft(sourceID: source?.id ?? "", cwd: current?.cwd ?? recentProjectFolders().first ?? "")
     }
     func recentProjectFolders(limit: Int = 6) -> [String] {
@@ -27,15 +35,53 @@ extension CampStore {
         }
         return result
     }
+    // A provider profile's models: the scanned catalog, or the list Model
+    // providers saved before the next scan.
+    func newSessionModels(_ sourceID: String) -> [ModelOption] {
+        if let catalog = modelCatalogs[sourceID]?.filter(\.showInPicker), !catalog.isEmpty { return catalog }
+        guard let source = sources.first(where: { $0.id == sourceID }), source.backend != nil,
+              let profile = modelProviders.profiles.first(where: { $0.sourceID == sourceID }) else { return [] }
+        return profile.models.map { ModelOption(id: $0.id, label: $0.label, efforts: $0.efforts, defaultEffort: $0.defaultEffort ?? "") }
+    }
     // A provider profile always names a model; an ordinary Codex profile can
     // leave it to its own config.
     func defaultNewSessionModel(_ sourceID: String) -> String {
         guard sources.first(where: { $0.id == sourceID })?.backend != nil else { return "" }
-        return modelCatalogs[sourceID]?.first(where: \.showInPicker)?.id ?? ""
+        return newSessionModels(sourceID).first?.id ?? ""
+    }
+    // A missing provider key, found before the user writes the first message.
+    func newSessionMissingKey(_ source: CampSource?) -> ModelProviderKeyMissing? {
+        guard let source, let backend = source.backend, backend.keyRequired, !ModelProviderKeys.store.contains(account: backend.keyAccount) else { return nil }
+        return ModelProviderKeyMissing(profile: source.root, provider: backend.providerName)
+    }
+    // Leaves the sheet for the key form and comes back once the key is saved.
+    func addKeyForNewSession(_ draft: NewSessionDraft, missing: ModelProviderKeyMissing) {
+        pendingNewSession = draft
+        showModelProviders(profile: missing.profile, replaceKey: true)
+    }
+    func resumeNewSession(after profile: ProviderProfile) {
+        guard let draft = pendingNewSession, sources.first(where: { $0.id == draft.sourceID })?.root == profile.profile else { return }
+        pendingNewSession = nil
+        sourceSheet = false
+        Task { try? await Task.sleep(for: .milliseconds(350)); newSessionError = ""; newSessionNeedsKey = nil; newSessionSheet = draft }
+    }
+    func newSessionBusyReason(_ source: CampSource) -> String? {
+        if conversations.count + planning.activeCount + cloud.worker.activePlanningCount >= 4 { return "Camp is already running 4 turns. Wait for one to finish" }
+        if planning.uses(source.provider) || cloud.worker.usesPlanningProvider(source.provider) { return "Codex is busy planning. Wait for the plan to finish" }
+        if conversations.values.contains(where: { $0.session.provider == source.provider && $0.session.root == source.root }) { return "This profile is busy. Wait for its current turn to finish" }
+        return nil
+    }
+    // Cancel stops a start that hasn't reached Codex's thread yet; a thread
+    // Codex already made stays on the board, stopped, and doesn't open.
+    func cancelNewSession() {
+        newSessionSheet = nil
+        guard let id = newSessionStarting else { return }
+        newSessionStarting = nil
+        conversations[id]?.stop()
     }
 
     @discardableResult
-    func startNewSession(_ source: CampSource, cwd: String, model: String, prompt: String, openPermissions: Bool = false) -> Bool {
+    func startNewSession(_ source: CampSource, cwd: String, model: String, prompt: String, editable: Bool = false) -> Bool {
         newSessionError = ""; newSessionNeedsKey = nil
         guard newSessionStarting == nil else { return false }
         guard source.provider == "Codex", sources.contains(where: { $0.id == source.id && $0.root == source.root }) else { newSessionError = "Choose a Codex profile"; return false }
@@ -43,10 +89,8 @@ extension CampStore {
         guard cwd.hasPrefix("/"), FileManager.default.fileExists(atPath: cwd, isDirectory: &directory), directory.boolValue else { newSessionError = "Choose a project folder on this Mac"; return false }
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { newSessionError = "Write the first message"; return false }
-        guard conversations.count + planning.activeCount + cloud.worker.activePlanningCount < 4, !planning.uses(source.provider), !cloud.worker.usesPlanningProvider(source.provider),
-              !conversations.values.contains(where: { $0.session.provider == source.provider && $0.session.root == source.root }) else {
-            newSessionError = "This profile is busy. Wait for its current turn to finish"; return false
-        }
+        if let busy = newSessionBusyReason(source) { newSessionError = busy; return false }
+        if let missing = newSessionMissingKey(source) { newSessionError = missing.localizedDescription; newSessionNeedsKey = missing; return false }
         let title = String((text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text).prefix(80))
         func session(_ id: String, sessionID: String) -> CampSession {
             CampSession(id: id, sessionID: sessionID, provider: source.provider, sourceID: source.id, sourceLabel: source.label, root: source.root,
@@ -56,6 +100,8 @@ extension CampStore {
         // waits under a placeholder that no list shows.
         let placeholder = session("new:" + UUID().uuidString.lowercased(), sessionID: "")
         var current = placeholder
+        let settings = Self.newSessionEditPermissions
+        var approved: ExecutionContext?
         let run = LocalConversation(session: placeholder, history: [], prompt: prompt)
         run.sessionCreated = { [weak self, weak run] id in
             guard let self, let run, self.conversations[current.id]?.id == run.id else { return }
@@ -65,12 +111,14 @@ extension CampStore {
             if !self.sessions.contains(where: { $0.id == created.id }) { self.sessions.insert(created, at: 0) }
             self.conversations[created.id] = run
             if !model.isEmpty { self.rememberModel(model, for: created.id) }
-            let presented = self.newSessionStarting == placeholder.id && self.newSessionSheet != nil
-            if self.newSessionStarting == placeholder.id { self.newSessionStarting = nil; self.newSessionSheet = nil }
+            // The session keeps the folder access it started with.
+            if let approved {
+                do { try self.sessionPermissions.save(SessionPermissionGrant(settings: settings, context: approved), for: created.id) }
+                catch { self.banner = "Camp couldn't keep this session's permissions. Set them again in Permissions" }
+            }
+            guard self.newSessionStarting == placeholder.id else { return }
+            self.newSessionStarting = nil; self.newSessionSheet = nil
             self.open(created)
-            guard openPermissions else { return }
-            // A sheet can't present another while it is still dismissing.
-            Task { if presented { try? await Task.sleep(for: .milliseconds(350)) }; self.permissionSheet = created }
         }
         run.changed = { [weak self, weak run] in
             guard let self, let run, self.conversations[current.id]?.id == run.id else { return }
@@ -85,9 +133,11 @@ extension CampStore {
             guard let self, let run, self.conversations[current.id]?.id == run.id else { return }
             self.conversations.removeValue(forKey: current.id)
             guard run.providerSessionID != nil else {
-                // Codex never started the thread. Keep the sheet and its text.
-                let message = result.message.isEmpty ? "Codex stopped before starting the session" : result.message
-                if self.newSessionStarting == placeholder.id { self.newSessionStarting = nil; self.newSessionError = message } else { self.banner = message }
+                // Codex never started the thread. Keep the sheet and its text;
+                // after Cancel there is nothing to report.
+                guard self.newSessionStarting == placeholder.id else { return }
+                self.newSessionStarting = nil
+                self.newSessionError = result.message.isEmpty ? "Codex stopped before starting the session" : result.message
                 return
             }
             if let restored = run.takePendingSteer() { self.restoreControlDraft(restored, for: current.id) }
@@ -101,13 +151,34 @@ extension CampStore {
             self.refresh()
             self.sharing.localChanged(); self.cloud.worker.scan(); self.planning.drain()
         }
-        do {
-            try run.start(prompt: prompt, model: model, tuning: ModelTuning(), newSession: true, makeProcess: conversationProcess)
-        } catch let missing as ModelProviderKeyMissing {
-            newSessionError = missing.localizedDescription; newSessionNeedsKey = missing; return false
-        } catch { newSessionError = error.localizedDescription; return false }
-        conversations[placeholder.id] = run
+        func launch(_ context: ExecutionContext?) throws {
+            try run.start(prompt: prompt, model: model, tuning: ModelTuning(), mode: context == nil ? .chat : .implementation, executionApproved: context != nil,
+                newSession: true, executionContext: context?.fingerprint ?? "", permissions: context == nil ? nil : settings, makeProcess: conversationProcess)
+            conversations[placeholder.id] = run
+        }
+        func failed(_ error: Error) {
+            newSessionError = error.localizedDescription
+            if let missing = error as? ModelProviderKeyMissing { newSessionNeedsKey = missing }
+        }
+        guard editable else {
+            do { try launch(nil) } catch { failed(error); return false }
+            newSessionStarting = placeholder.id
+            return true
+        }
+        // Folder access needs an approved execution context, read from the
+        // profile and project before the first turn, as Permissions does.
         newSessionStarting = placeholder.id
+        Task {
+            do {
+                let context = try await self.inspectExecution(placeholder, permissions: settings)
+                guard self.newSessionStarting == placeholder.id else { return }
+                approved = context
+                try launch(context)
+            } catch {
+                guard self.newSessionStarting == placeholder.id else { return }
+                self.newSessionStarting = nil; failed(error)
+            }
+        }
         return true
     }
 }
@@ -119,78 +190,113 @@ struct NewSessionView: View {
     @State private var cwd = ""
     @State private var model = ""
     @State private var prompt = ""
-    @State private var openPermissions = false
+    @State private var editable = false
     @State private var folders: [String] = []
+    @FocusState private var promptFocused: Bool
     var profiles: [CampSource] { store.newSessionProfiles }
     var source: CampSource? { profiles.first { $0.id == sourceID } }
-    var models: [ModelOption] { store.modelCatalogs[sourceID]?.filter(\.showInPicker) ?? [] }
+    var models: [ModelOption] { store.newSessionModels(sourceID) }
     var starting: Bool { store.newSessionStarting != nil }
+    var missingKey: ModelProviderKeyMissing? { store.newSessionMissingKey(source) }
+    // Why Start is off, when the reason isn't plain from the form.
+    var blocked: String? {
+        if let missingKey { return missingKey.localizedDescription }
+        if source?.backend != nil && models.isEmpty { return "Choose at least one model for \(source?.label ?? "this profile") in Model providers" }
+        return nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text("New session").font(.title2)
                 Spacer()
-                Button { store.newSessionSheet = nil } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }.buttonStyle(.plain).help("Close").keyboardShortcut(.cancelAction)
+                Button { store.cancelNewSession() } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }.buttonStyle(.plain)
+                    .help("Close").accessibilityLabel("Close").keyboardShortcut(.cancelAction)
             }
             if profiles.isEmpty {
-                Text("Add a Codex profile or a model provider to start a session").font(.system(size: 12)).foregroundStyle(campMuted)
-                Button("Add a model provider") { store.showModelProviders() }
-            } else {
-                HStack(alignment: .top, spacing: 10) {
-                    CampSettingsField("Profile") {
-                        CampDropdown(title: source?.label ?? "Choose a profile", accessibilityLabel: "Profile",
-                            entries: profiles.map { profile in CampMenuEntry(title: profile.label, checked: profile.id == sourceID, action: { select(profile.id) }) })
-                    }
-                    CampSettingsField("Model") { CampDropdown(title: modelTitle, accessibilityLabel: "Model", entries: modelEntries) }
-                }
-                CampSettingsField("Project folder") {
-                    CampDropdown(title: cwd.isEmpty ? "Choose a folder" : abbreviatedHome(cwd), accessibilityLabel: "Project folder", icon: "folder", entries: folderEntries)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("First message").font(.system(size: 10)).foregroundStyle(campMuted)
-                    TextEditor(text: $prompt).font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: 110).padding(8).background(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(campInk.opacity(0.13)))
-                        .accessibilityLabel("First message")
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Starts as a chat preview", systemImage: "lock.shield").font(.system(size: 12, weight: .medium))
-                    Text("Codex answers in chat but can't edit files or run commands until you allow it in Permissions").font(.system(size: 11)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
-                    Toggle("Open Permissions when the session starts", isOn: $openPermissions).toggleStyle(.checkbox).font(.system(size: 12))
-                }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(campGreen.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 9))
-            }
-            if !store.newSessionError.isEmpty {
-                HStack(alignment: .firstTextBaseline) {
-                    Label(store.newSessionError, systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(.orange).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Text("New sessions run in Codex, so add a model provider or a Codex profile first").font(.system(size: 12)).foregroundStyle(campMuted)
+                HStack {
+                    Button("Add a model provider") { store.showModelProviders(adding: true) }
                     Spacer()
-                    if let missing = store.newSessionNeedsKey { Button("Open Model providers") { store.showModelProviders(profile: missing.profile, replaceKey: true) }.font(.system(size: 12)) }
-                }
-            }
-            HStack {
-                if starting { ProgressView().controlSize(.small); Text("Starting the session…").font(.system(size: 12)).foregroundStyle(campMuted) }
-                Spacer()
-                Button("Cancel") { store.newSessionSheet = nil }
-                Button("Start session") { start() }.buttonStyle(.borderedProminent).tint(campGreen).keyboardShortcut(.return, modifiers: .command)
-                    .disabled(starting || source == nil || cwd.isEmpty || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Close") { store.cancelNewSession() }
+                }.font(.system(size: 12))
+            } else {
+                form
             }
         }.padding(26).frame(width: 540).background(campCream).foregroundStyle(campInk).tint(campGreen)
             .onAppear {
                 folders = store.recentProjectFolders()
                 cwd = draft.cwd
                 select(draft.sourceID)
+                if !draft.model.isEmpty { model = draft.model }
+                prompt = draft.prompt; editable = draft.editable
+                promptFocused = true
             }
             .onChange(of: models.map(\.id)) { _, ids in if !model.isEmpty && !ids.contains(model) || model.isEmpty { model = store.defaultNewSessionModel(sourceID) } }
     }
 
+    @ViewBuilder private var form: some View {
+        HStack(alignment: .top, spacing: 10) {
+            CampSettingsField("Profile") {
+                CampDropdown(title: source.map(profileTitle) ?? "Choose a profile", accessibilityLabel: "Profile", entries: profileEntries)
+            }
+            CampSettingsField("Model") { CampDropdown(title: modelTitle, accessibilityLabel: "Model", entries: modelEntries) }
+        }
+        CampSettingsField("Project folder") {
+            CampDropdown(title: cwd.isEmpty ? "Choose a folder" : abbreviatedHome(cwd), accessibilityLabel: "Project folder", icon: "folder", entries: folderEntries)
+        }
+        VStack(alignment: .leading, spacing: 4) {
+            Text("First message").font(.system(size: 10)).foregroundStyle(campMuted)
+            TextEditor(text: $prompt).font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: 110).padding(8).background(.white)
+                .clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(campInk.opacity(0.13)))
+                .overlay(alignment: .topLeading) {
+                    if prompt.isEmpty {
+                        Text("What should Codex work on?").font(.system(size: 13)).foregroundStyle(campMuted).padding(.horizontal, 13).padding(.vertical, 8).allowsHitTesting(false)
+                    }
+                }
+                .focused($promptFocused).accessibilityLabel("First message")
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            CampSegmentedControl(options: [(false, "Chat only"), (true, "Can edit this folder")], selection: $editable).accessibilityLabel("What Codex can do")
+            Text(editable ? "Codex can edit files and run commands in this folder, and asks before anything outside it" : "Codex answers in chat and can't change files or run commands until you allow it in Permissions")
+                .font(.system(size: 11)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(campGreen.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 9))
+        if let notice = store.newSessionError.isEmpty ? blocked : store.newSessionError {
+            HStack(alignment: .firstTextBaseline) {
+                Label(notice, systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(campWarning).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                if let missing = store.newSessionNeedsKey ?? missingKey { Button("Add key") { store.addKeyForNewSession(current, missing: missing) }.font(.system(size: 12)) }
+                else if source?.backend != nil && models.isEmpty { Button("Open Model providers") { store.showModelProviders(profile: source?.root) }.font(.system(size: 12)) }
+            }
+        }
+        HStack {
+            if starting { ProgressView().controlSize(.small); Text("Starting the session…").font(.system(size: 12)).foregroundStyle(campMuted) }
+            Spacer()
+            Button("Cancel") { store.cancelNewSession() }
+            Text("⌘↩").font(.system(size: 11)).foregroundStyle(campMuted).accessibilityHidden(true)
+            Button("Start session") { start() }.buttonStyle(.borderedProminent).tint(campGreen).keyboardShortcut(.return, modifiers: .command)
+                .disabled(starting || source == nil || cwd.isEmpty || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || blocked != nil)
+        }
+    }
+
+    private var current: NewSessionDraft { NewSessionDraft(sourceID: sourceID, cwd: cwd, model: model, prompt: prompt, editable: editable) }
+    // Provider profiles show their own name; an ordinary profile shows its folder.
+    private func profileTitle(_ profile: CampSource) -> String {
+        profile.backend == nil ? "Codex · \(abbreviatedHome(profile.root))" : profile.label
+    }
+    private var profileEntries: [CampMenuEntry] {
+        profiles.map { profile in CampMenuEntry(title: profileTitle(profile), checked: profile.id == sourceID, action: { select(profile.id) }) }
+            + [CampMenuEntry(title: "Add a model provider…", action: { store.showModelProviders(adding: true) })]
+    }
     private var modelTitle: String {
-        if model.isEmpty { return source?.backend == nil ? "Profile default" : "Choose models in Settings" }
+        if model.isEmpty { return source?.backend == nil ? "Profile default" : "Choose models" }
         return models.first { $0.id == model }?.label ?? model
     }
     private var modelEntries: [CampMenuEntry] {
         var result: [CampMenuEntry] = []
         if source?.backend == nil { result.append(CampMenuEntry(title: "Profile default", checked: model.isEmpty, action: { model = "" })) }
         result += models.map { option in CampMenuEntry(title: option.label, checked: option.id == model, action: { model = option.id }) }
-        if result.isEmpty { result.append(CampMenuEntry(title: "Choose models in Settings > Model providers")) }
+        if result.isEmpty { result.append(CampMenuEntry(title: "Choose models in Model providers…", action: { store.showModelProviders(profile: source?.root) })) }
         return result
     }
     private var folderEntries: [CampMenuEntry] {
@@ -213,6 +319,6 @@ struct NewSessionView: View {
     }
     private func start() {
         guard let source else { return }
-        store.startNewSession(source, cwd: cwd, model: model, prompt: prompt, openPermissions: openPermissions)
+        store.startNewSession(source, cwd: cwd, model: model, prompt: prompt, editable: editable)
     }
 }

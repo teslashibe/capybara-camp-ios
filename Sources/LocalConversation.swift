@@ -114,7 +114,7 @@ struct ConversationResult: Sendable {
         let providerKey = try ModelProviderKeys.key(for: session)
         let p = try makeProcess(), out = Pipe(), err = Pipe(), stdin = Pipe()
         var object: [String: Any] = ["session": try JSONSerialization.jsonObject(with: JSONEncoder().encode(session)), "prompt": prompt, "model": model, "effort": tuning.effort, "speed": tuning.speed, "context": try JSONSerialization.jsonObject(with: JSONEncoder().encode(contexts)), "mode": mode.rawValue, "executionApproved": executionApproved, "newSession": newSession, "executionContext": executionContext]
-        if let providerKey { object["providerKey"] = providerKey }
+        if let providerKey { object["providerKey"] = providerKey; object["providerKeyAccount"] = session.backend?.keyAccount ?? "" }
         if teammateRequest { object["teammateRequest"] = true }
         if let permissions { object["permissions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(permissions)) }
         if let restoredHistory { object["restoredHistory"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(restoredHistory)) }

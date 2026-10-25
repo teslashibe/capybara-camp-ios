@@ -43,16 +43,16 @@ import Foundation
         testCase("profile labels")
         // The helper's scan: a provider profile keeps provider Codex and adds a backend.
         let scan = """
-        {"sessions":[{"id":"Codex:\(home.path):t1","sessionID":"t1","provider":"Codex","sourceID":"Codex:\(home.path)","sourceLabel":"Venice AI","root":"\(home.path)","title":"Refactor","cwd":"\(root.path)","updated":2,"path":"","accountID":"","archived":false,"model":"qwen3-coder","backend":{"preset":"venice","providerID":"venice","name":"Venice AI"}},
+        {"sessions":[{"id":"Codex:\(home.path):t1","sessionID":"t1","provider":"Codex","sourceID":"Codex:\(home.path)","sourceLabel":"Venice AI","root":"\(home.path)","title":"Refactor","cwd":"\(root.path)","updated":2,"path":"","accountID":"","archived":false,"model":"qwen3-coder","backend":{"preset":"venice","providerID":"venice","name":"Venice AI","keyAccount":"venice@\(home.path)"}},
         {"id":"Codex:/tmp/.codex:t2","sessionID":"t2","provider":"Codex","sourceID":"Codex:/tmp/.codex","sourceLabel":".codex","root":"/tmp/.codex","title":"Plain","cwd":"/tmp","updated":1,"path":"","accountID":"","archived":false,"model":""}],
-        "sources":[{"id":"Codex:\(home.path)","provider":"Codex","root":"\(home.path)","label":"Venice AI","count":1,"backend":{"preset":"venice","providerID":"venice","name":"Venice AI"}},
+        "sources":[{"id":"Codex:\(home.path)","provider":"Codex","root":"\(home.path)","label":"Venice AI","count":1,"backend":{"preset":"venice","providerID":"venice","name":"Venice AI","keyAccount":"venice@\(home.path)"}},
         {"id":"Codex:/tmp/.codex","provider":"Codex","root":"/tmp/.codex","label":".codex","count":1}],"errors":[]}
         """
         let imported = try JSONDecoder().decode(ImportResult.self, from: Data(scan.utf8))
         let venice = imported.sessions[0], plain = imported.sessions[1], source = imported.sources[0]
         precondition(venice.provider == "Codex" && venice.displayProvider == "Venice AI" && plain.displayProvider == "Codex")
         precondition(source.label == "Venice AI" && source.backend?.providerName == "Venice AI" && imported.sources[1].backend == nil)
-        precondition(venice.backend?.keyAccount(root: venice.root) == "venice@" + home.path)
+        precondition(venice.backend?.keyAccount == "venice@" + home.path)
         let restoredSession = try JSONDecoder().decode(CampSession.self, from: JSONEncoder().encode(venice))
         precondition(restoredSession == venice, "The saved session index must keep the backend")
         let store = CampStore(stateDirectory: root.appendingPathComponent("state"), conversationProcess: { fixtureProcess("record-launch", [root.appendingPathComponent("launches.json").path]) })
@@ -96,8 +96,8 @@ import Foundation
 
         testCase("missing key")
         precondition(!store.start(venice, prompt: "Hello", model: "", tuning: ModelTuning()))
-        precondition(store.banner == "Add your Venice AI key in Settings > Model providers")
-        precondition(store.bannerAction?.message == store.banner && store.bannerAction?.title == "Open Model providers")
+        precondition(store.banner == "Venice AI needs an API key")
+        precondition(store.bannerAction?.message == store.banner && store.bannerAction?.title == "Add key")
         store.bannerAction?.perform()
         precondition(store.sourceSheet && store.sourceTab == "Models" && store.modelProviders.selectedID == home.path && store.modelProviders.replacingKey == home.path)
         store.sourceSheet = false
@@ -116,16 +116,16 @@ import Foundation
         precondition(!store.start(venice, prompt: "For a teammate", model: "", tuning: ModelTuning(), notifyCompletion: false, localTools: false))
         let sent = try records(launches)
         precondition(sent.count == 3)
-        precondition(sent[0]["providerKey"] as? String == "test-key-not-real" && sent[0]["teammateRequest"] == nil)
-        precondition((sent[0]["session"] as? [String: Any])?["backend"] as? [String: String] == ["preset": "venice", "providerID": "venice", "name": "Venice AI"])
-        precondition(sent[1]["providerKey"] == nil && sent[1]["teammateRequest"] == nil, "An ordinary profile never receives a provider key")
+        precondition(sent[0]["providerKey"] as? String == "test-key-not-real" && sent[0]["providerKeyAccount"] as? String == "venice@" + home.path && sent[0]["teammateRequest"] == nil)
+        precondition((sent[0]["session"] as? [String: Any])?["backend"] as? [String: String] == ["preset": "venice", "providerID": "venice", "name": "Venice AI", "keyAccount": "venice@" + home.path])
+        precondition(sent[1]["providerKey"] == nil && sent[1]["providerKeyAccount"] == nil && sent[1]["teammateRequest"] == nil, "An ordinary profile never receives a provider key")
         precondition(sent[2]["teammateRequest"] as? Bool == true && sent[2]["providerKey"] == nil)
         for name in ["models.json", "model-tuning.json", "queued-prompts.json", "session-index.json"] {
             let saved = (try? String(contentsOf: root.appendingPathComponent("state/" + name), encoding: .utf8)) ?? ""
             precondition(!saved.contains("test-key-not-real"), "\(name) holds the provider key")
         }
         // A custom endpoint may run without a key.
-        let lab = CampSession(id: "Codex:\(custom.path):t3", sessionID: "t3", provider: "Codex", sourceID: "Codex:\(custom.path)", sourceLabel: "Lab", root: custom.path, title: "Local model", cwd: root.path, updated: 3, path: "", accountID: "", archived: false, backend: ModelProviderBackend(preset: "custom", providerID: "custom-lab", name: "Lab"))
+        let lab = CampSession(id: "Codex:\(custom.path):t3", sessionID: "t3", provider: "Codex", sourceID: "Codex:\(custom.path)", sourceLabel: "Lab", root: custom.path, title: "Local model", cwd: root.path, updated: 3, path: "", accountID: "", archived: false, backend: ModelProviderBackend(preset: "custom", providerID: "custom-lab", name: "Lab", keyAccount: "custom-lab@\(custom.path)#0123456789ab"))
         let keyless = LocalConversation(session: lab, history: [], prompt: "Hi")
         var keylessResult: ConversationResult?
         keyless.completed = { keylessResult = $0 }
@@ -157,10 +157,20 @@ import Foundation
         precondition(request["newSession"] as? Bool == true && request["mode"] as? String == "chat" && request["executionApproved"] as? Bool == false)
         precondition(requested["sessionID"] as? String == "" && requested["root"] as? String == home.path && requested["cwd"] as? String == root.path && requested["provider"] as? String == "Codex")
         precondition(request["model"] as? String == "glm-4.6" && request["providerKey"] as? String == "test-key-not-real" && request["prompt"] as? String == "Map the repository\nThen suggest tests")
-        // Without a key the sheet keeps the message and offers Settings.
+        // Without a key the sheet keeps the message and offers the key form.
         try keys.remove(account: "venice@" + home.path)
+        precondition(starter.newSessionMissingKey(source)?.profile == home.path, "The sheet finds a missing key before the first message")
         precondition(!starter.startNewSession(source, cwd: root.path, model: "glm-4.6", prompt: "Again"))
-        precondition(starter.newSessionError == "Add your Venice AI key in Settings > Model providers" && starter.newSessionNeedsKey?.profile == home.path)
+        precondition(starter.newSessionError == "Venice AI needs an API key" && starter.newSessionNeedsKey?.profile == home.path && starter.conversations.isEmpty)
+        // Adding the key returns to the sheet with what the user wrote.
+        let typed = NewSessionDraft(sourceID: source.id, cwd: root.path, model: "glm-4.6", prompt: "Keep this text", editable: true)
+        starter.newSessionSheet = typed
+        starter.addKeyForNewSession(typed, missing: starter.newSessionNeedsKey!)
+        try await until { starter.sourceSheet }
+        precondition(starter.newSessionSheet == nil && starter.sourceTab == "Models" && starter.modelProviders.replacingKey == home.path)
+        starter.resumeNewSession(after: try JSONDecoder().decode(ProviderProfile.self, from: Data(profile(home.path, models: ["qwen3-coder"]).utf8)))
+        try await until { starter.newSessionSheet != nil }
+        precondition(!starter.sourceSheet && starter.newSessionSheet?.prompt == "Keep this text" && starter.newSessionSheet?.editable == true && starter.pendingNewSession == nil)
         // A launch that fails before Codex starts the thread keeps the sheet open with its message.
         try keys.save("test-key-not-real", account: "venice@" + home.path, label: "Capybara Camp · Venice AI")
         let rejecting = CampStore(stateDirectory: root.appendingPathComponent("rejected"), conversationProcess: { fixtureProcess("rejected") })
@@ -171,8 +181,9 @@ import Foundation
         precondition(rejecting.newSessionError == "Session ownership could not be verified" && rejecting.newSessionSheet != nil && rejecting.sessions.isEmpty && rejecting.conversations.isEmpty)
 
         testCase("settings flows")
-        precondition(ModelProviders.recommended([ProviderModel(id: "a", label: "A"), ProviderModel(id: "b", label: "B", coding: true)]) == ["b", "a"])
-        precondition(ModelProviders.recommended((0..<12).map { ProviderModel(id: "m\($0)", label: "M", coding: $0 % 2 == 0) }) == ["m0", "m2", "m4", "m6", "m8", "m10", "m1", "m3"])
+        // The helper ranks candidates; the app keeps its order.
+        precondition(ModelProviders.recommended([ProviderModel(id: "a", label: "A"), ProviderModel(id: "b", label: "B", coding: true)]) == ["a", "b"])
+        precondition(ModelProviders.recommended((0..<12).map { ProviderModel(id: "m\($0)", label: "M", coding: $0 % 2 == 0) }) == ["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7"])
         let parsed = try ModelProviders.headers("X-Org: lab\n\n  X-Team : core  ")
         precondition(parsed == ["X-Org": "lab", "X-Team": "core"])
         do { _ = try ModelProviders.headers("no colon"); preconditionFailure("A malformed header was accepted") } catch {}
@@ -180,7 +191,8 @@ import Foundation
         let providers = ModelProviders(keys: vault, call: { try await helper.call($0, $1) })
         var changes = 0
         providers.changed = { changes += 1 }
-        let candidates = (1...10).map { model("m\($0)", coding: $0 > 5) }.joined(separator: ",")
+        // Candidates arrive ranked by the helper, coding models first here.
+        let candidates = [6, 7, 8, 9, 10, 1, 2, 3, 4, 5].map { model("m\($0)", coding: $0 > 5) }.joined(separator: ",")
         helper.answer("provider-check", "{\"ok\":false,\"code\":\"key_refused\",\"message\":\"The key was refused. Check it in the provider's dashboard\",\"detail\":\"invalid key\",\"step\":\"models\",\"status\":401,\"candidates\":[]}")
         let refused = await providers.add(preset: "venice", name: "", baseURL: "", headers: [:], model: "", key: " bad-key ")
         precondition(refused == nil)
@@ -195,7 +207,9 @@ import Foundation
         precondition(Set(save.keys) == ["preset", "name", "models", "key"] && save["models"] as? [String] == ["m6", "m7", "m8", "m9", "m10", "m1", "m2", "m3"])
         let savedKey = try vault.read(account: "venice@" + home.path)
         precondition(savedKey == "test-key-not-real" && providers.hasKey(added!))
-        precondition(providers.selectedID == home.path && providers.choosingModels == home.path && providers.candidates[home.path]?.count == 10 && !providers.adding)
+        precondition(providers.selectedID == home.path && providers.choosingModels.isEmpty && providers.candidates[home.path]?.count == 10 && !providers.adding)
+        precondition(providers.notice == "Venice AI is ready with 8 models" && providers.ready == home.path && providers.showsStatus(for: home.path) && !providers.showsStatus(for: ""),
+            "The notice belongs to the new profile's card and offers a first session")
         // Custom endpoints send their URL, headers and typed model; a typed model leads.
         helper.answer("provider-check", "{\"ok\":true,\"code\":\"ok\",\"message\":\"\",\"candidates\":[]}")
         helper.answer("provider-save", "{\"profile\":\(profile(custom.path, preset: "custom", id: "custom-lab", name: "Lab", models: ["my-model"])),\"check\":null}")
@@ -209,7 +223,7 @@ import Foundation
         helper.answer("provider-models", "{\"profile\":\(profile(home.path, models: ["m7", "m6"])),\"candidates\":[\(candidates)],\"selected\":[\"m7\",\"m6\"]}")
         let savedModels = await providers.saveModels(added!, ids: ["m7", "m6"])
         precondition(savedModels)
-        precondition(NSDictionary(dictionary: helper.requests[5].body).isEqual(to: ["profile": home.path, "key": "test-key-not-real", "models": ["m7", "m6"]]))
+        precondition(NSDictionary(dictionary: helper.requests[5].body).isEqual(to: ["profile": home.path, "key": "test-key-not-real", "key_account": "venice@" + home.path, "models": ["m7", "m6"]]))
         precondition(providers.selection?.defaultModel == "m7" && providers.notice == "Saved 2 models" && providers.choosingModels.isEmpty)
         let savedNone = await providers.saveModels(added!, ids: [])
         precondition(!savedNone && providers.error == "Choose at least one model")
@@ -229,7 +243,7 @@ import Foundation
         providers.replacingKey = home.path
         let replaced = await providers.replaceKey(added!, key: "next-test-key")
         precondition(replaced)
-        precondition(NSDictionary(dictionary: helper.requests[9].body).isEqual(to: ["profile": home.path, "key": "next-test-key"]))
+        precondition(NSDictionary(dictionary: helper.requests[9].body).isEqual(to: ["profile": home.path, "key": "next-test-key", "key_account": "venice@" + home.path]))
         let nextKey = try vault.read(account: "venice@" + home.path)
         precondition(nextKey == "next-test-key" && providers.replacingKey.isEmpty)
         // A missing key stops before the helper and opens the key field.
@@ -252,6 +266,103 @@ import Foundation
             let keyed = request.body.filter { $0.key != "key" }
             precondition(!String(describing: keyed).contains("test-key"), "A key left the key field")
         }
+
+        testCase("edit and endpoint keys")
+        // A new URL moves a custom profile to a new Keychain account: the old
+        // key goes and a key given with the change is kept under the new one.
+        let labProfile = try JSONDecoder().decode(ProviderProfile.self, from: Data(profile(custom.path, preset: "custom", id: "custom-lab", name: "Lab", models: ["my-model"]).utf8))
+        try vault.save("old-test-key", account: labProfile.keyAccount, label: "Capybara Camp · Lab")
+        await providers.refresh()
+        let movedProfile = profile(custom.path, preset: "custom", id: "custom-lab", name: "Lab Two", models: ["my-model"]).replacingOccurrences(of: "\"key_account\":\"custom-lab@\(custom.path)\"", with: "\"key_account\":\"custom-lab@\(custom.path)#abcdef012345\"")
+        helper.answer("provider-save", "{\"profile\":\(movedProfile),\"check\":{\"ok\":true,\"code\":\"ok\",\"message\":\"\",\"candidates\":[]}}")
+        providers.editing = custom.path
+        let edited = await providers.edit(labProfile, name: "Lab Two", baseURL: "https://lab.example/v1", headers: ["X-Org": "lab"], key: "new-test-key")
+        precondition(edited && providers.editing.isEmpty && providers.notice == "Saved Lab Two")
+        precondition(NSDictionary(dictionary: helper.requests.last!.body).isEqual(to: ["profile": custom.path, "name": "Lab Two", "base_url": "https://lab.example/v1", "headers": ["X-Org": "lab"], "key": "new-test-key", "key_account": labProfile.keyAccount]))
+        let movedKey = try vault.read(account: "custom-lab@\(custom.path)#abcdef012345")
+        precondition(!vault.contains(account: labProfile.keyAccount) && movedKey == "new-test-key")
+        precondition(ModelProviders.home(ofAccount: "custom-lab@\(custom.path)#abcdef012345") == custom.path && ModelProviders.home(ofAccount: "venice@/a#b") == "/a#b" && ModelProviders.home(ofAccount: "nohome") == nil)
+
+        testCase("orphaned keys")
+        // Keys whose profile is gone are deleted; a home whose record exists
+        // but isn't listed (damaged, or outside a development fixture) keeps its key.
+        let gone = root.appendingPathComponent(".codex-openrouter"), kept = root.appendingPathComponent(".codex-huggingface")
+        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: kept.appendingPathComponent("camp-provider.json"))
+        try vault.save("x", account: "openrouter@" + gone.path, label: "")
+        try vault.save("x", account: "huggingface@" + kept.path, label: "")
+        try vault.save("x", account: "custom-lab@" + custom.path + "#000000000000", label: "")
+        helper.answer("provider-profiles", "{\"profiles\":[\(movedProfile)]}")
+        await providers.refresh()
+        precondition(!vault.contains(account: "openrouter@" + gone.path) && vault.contains(account: "huggingface@" + kept.path), "Only keys without a profile go")
+        precondition(!vault.contains(account: "custom-lab@" + custom.path + "#000000000000") && vault.contains(account: "custom-lab@\(custom.path)#abcdef012345"), "A listed profile keeps only its current account")
+
+        testCase("damaged profiles")
+        // A damaged home is listed with its problem; removing it deletes its
+        // key with the other keys left without a profile.
+        let damagedJSON = "{\"profile\":\"\(kept.path)\",\"source_id\":\"Codex:\(kept.path)\",\"preset\":\"\",\"name\":\".codex-huggingface\",\"provider_id\":\"\",\"base_url\":\"\",\"headers\":{},\"key_account\":\"\",\"key_required\":false,\"models_updated_at\":\"\",\"default_model\":\"\",\"models\":[],\"problem\":\"This provider profile is damaged. Remove it in Model providers and add it again\"}"
+        helper.answer("provider-profiles", "{\"profiles\":[\(damagedJSON),\(movedProfile)]}")
+        await providers.refresh()
+        let broken = providers.profiles.first { $0.profile == kept.path }!
+        precondition(broken.problem?.contains("damaged") == true && vault.contains(account: "huggingface@" + kept.path))
+        precondition(ModelProvidersView.removeMessage(broken).contains("Adding this provider again creates a new profile"))
+        try FileManager.default.removeItem(at: kept.appendingPathComponent("camp-provider.json"))
+        helper.answer("provider-remove", "{\"ok\":true}")
+        let removedBroken = await providers.remove(broken)
+        precondition(removedBroken && !vault.contains(account: "huggingface@" + kept.path) && vault.contains(account: "custom-lab@\(custom.path)#abcdef012345"))
+        precondition(providers.notice == "Removed .codex-huggingface. Its sessions stay in \(abbreviatedHome(kept.path))")
+        let venicePreset = ModelProviderPreset.named("venice")!
+        precondition(venicePreset.keysURL?.absoluteString == "https://venice.ai/settings/api" && ModelProviderPreset.dashboardErrors.contains("The key was refused. Check it in the provider's dashboard"))
+        precondition(ModelProviderPreset.needsCodex("Install Codex 0.163 or later to use model providers") && ModelProviderPreset.needsCodex("Model provider profiles need Codex 0.163 or later. This Mac has Codex 0.162.0"))
+
+        testCase("new session modes")
+        // "Can edit this folder" approves the folder before the first turn and
+        // keeps that access for the session's next turns.
+        try keys.save("test-key-not-real", account: "venice@" + home.path, label: "Capybara Camp · Venice AI")
+        let editingRecords = root.appendingPathComponent("editing.json")
+        let editor = CampStore(stateDirectory: root.appendingPathComponent("editing"), conversationProcess: { fixtureProcess("new-session", [editingRecords.path]) })
+        editor.applyImport(ImportResult(sessions: [], sources: [source], errors: []))
+        editor.executionContextReader = { s in ExecutionContext(fingerprint: String(repeating: "b", count: 64), cwd: s.cwd, profile: s.root, provider: s.provider, permissionSummary: "Fixture") }
+        precondition(editor.newSessionModels(source.id).isEmpty)
+        editor.newSession(source.id)
+        precondition(editor.startNewSession(source, cwd: root.path, model: "qwen3-coder", prompt: "Fix the tests", editable: true))
+        let editedID = "Codex:\(home.path):22222222-2222-4222-8222-222222222222"
+        try await until { editor.selectedID == editedID }
+        try await until { editor.conversations.isEmpty }
+        let editRequest = try records(editingRecords)[0]
+        precondition(editRequest["mode"] as? String == "implementation" && editRequest["executionApproved"] as? Bool == true && editRequest["newSession"] as? Bool == true)
+        precondition(editRequest["executionContext"] as? String == String(repeating: "b", count: 64) && editRequest["providerKeyAccount"] as? String == "venice@" + home.path)
+        precondition(editRequest["permissions"] as? [String: String] == ["profile": "", "sandbox": "workspace-write", "approval": "on-request", "reviewer": "user", "claudeMode": ""])
+        precondition(editor.sessionPermissions.grants[editedID]?.settings == CampStore.newSessionEditPermissions, "The session keeps the folder access it started with")
+        // Cancel stops a start before Codex's thread exists and opens nothing.
+        let held = root.appendingPathComponent("held.json")
+        let cancelling = CampStore(stateDirectory: root.appendingPathComponent("cancelling"), conversationProcess: { fixtureProcess("record-launch", [held.path]) })
+        cancelling.applyImport(ImportResult(sessions: [], sources: [source], errors: []))
+        cancelling.newSession(source.id)
+        precondition(cancelling.startNewSession(source, cwd: root.path, model: "", prompt: "Hello"))
+        cancelling.cancelNewSession()
+        precondition(cancelling.newSessionSheet == nil && cancelling.newSessionStarting == nil)
+        try await until { cancelling.conversations.isEmpty }
+        precondition(cancelling.newSessionError.isEmpty && cancelling.banner.isEmpty && cancelling.selectedID == nil, "A cancelled start reports nothing")
+        // Busy reasons name what is busy.
+        precondition(cancelling.newSessionBusyReason(source) == nil)
+        // The saved model list stands in until the next scan brings a catalog.
+        let listedStore = CampStore(stateDirectory: root.appendingPathComponent("listed"), conversationProcess: { fixtureProcess("record-launch", [held.path]) })
+        listedStore.applyImport(ImportResult(sessions: [], sources: [source], errors: []))
+        listedStore.modelProviders.call = { action, _ in
+            precondition(action == "provider-profiles")
+            return Data("{\"profiles\":[\(profile(home.path, models: ["saved-model"]))]}".utf8)
+        }
+        await listedStore.modelProviders.refresh()
+        precondition(listedStore.newSessionModels(source.id).map(\.id) == ["saved-model"] && listedStore.defaultNewSessionModel(source.id) == "saved-model")
+        // Attached sessions never reach a provider turn.
+        listedStore.applyImport(imported)
+        listedStore.open(venice)
+        listedStore.draft = "Use @Plain"
+        try listedStore.mentions.set([SessionReference(id: plain.id, title: plain.title, scope: "local", cloud: nil)], for: venice.id)
+        listedStore.send()
+        precondition(listedStore.banner == ModelProviders.attachedSessionsRefusal && listedStore.conversations.isEmpty)
+
         precondition(Bridge.activeProcesses.isEmpty)
         print("ModelProvidersTests passed")
     }

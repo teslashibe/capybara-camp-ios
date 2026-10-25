@@ -194,7 +194,7 @@ struct SessionPermissionsView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack { Text("Permissions").font(.system(size: 20, weight: .medium)); Spacer(); Button { store.permissionSheet = nil } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }.buttonStyle(.plain).help("Close permissions").accessibilityLabel("Close permissions").keyboardShortcut(.cancelAction) }
             Text(session.title).font(.headline).lineLimit(2)
-            if !implementation { Toggle("Chat preview only", isOn: $preview).toggleStyle(.switch) }
+            if !implementation { Toggle("Chat only", isOn: $preview).toggleStyle(.switch) }
             if let catalog { PermissionFields(provider: session.provider, catalog: catalog, selection: $selection, providerProfile: session.backend != nil).disabled(preview) }
             else if error.isEmpty { ProgressView().controlSize(.small) }
             if let run = store.conversation(session) {

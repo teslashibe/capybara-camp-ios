@@ -111,7 +111,8 @@ struct CampTaskCard<Heading: View, Models: View, Status: View, Actions: View>: V
                         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .topLeading).frame(height: 32, alignment: .top)
                     Label(store.projectSummary(session), systemImage: "folder").font(.system(size: 10)).foregroundStyle(campMuted)
                         .lineLimit(1).frame(height: 13)
-                    HStack { Text(session.sourceLabel).lineLimit(1); Spacer(minLength: 4)
+                    // A provider profile's name is already on the card's provider row.
+                    HStack { Text(session.backend != nil && session.sourceLabel == session.displayProvider ? "" : session.sourceLabel).lineLimit(1); Spacer(minLength: 4)
                         Text(Date(timeIntervalSince1970: session.updated), style: .relative).lineLimit(1)
                     }.font(.system(size: 9)).foregroundStyle(campMuted).frame(height: 12)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())

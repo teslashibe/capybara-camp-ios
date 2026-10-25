@@ -33,7 +33,7 @@ struct CampDropdown: View {
             .accessibilityHidden(true).allowsHitTesting(false)
             .overlay {
                 CampNativeMenu(title: title, label: accessibilityLabel, entries: entries, trigger: trigger)
-                    .focusable(isEnabled)
+                    .campFocusable(isEnabled, cornerRadius: 6)
                     .onKeyPress(keys: [.space, .return, .downArrow]) { press in
                         guard isEnabled, press.modifiers.intersection([.command, .control, .option]).isEmpty,
                               let button = trigger.button else { return .ignored }

@@ -210,9 +210,15 @@ struct CampOnboardingView: View {
             Text("Sign in through each provider's CLI first. Importing a folder does not verify its current login, and credentials stay with that CLI.")
                 .font(.system(size: 12)).foregroundStyle(campMuted)
             HStack(spacing: 18) {
-                Link("Set up Codex", destination: URL(string: "https://learn.chatgpt.com/docs/cli")!)
+                Link("Set up Codex", destination: ModelProviderPreset.codexSetupURL)
                 Link("Set up Claude Code", destination: URL(string: "https://code.claude.com/docs/en/setup")!)
             }.font(.system(size: 12)).tint(campGreen)
+            // Codex can also run on Venice AI, OpenRouter, Hugging Face or an
+            // endpoint the user hosts, with their own key.
+            Button("Use your own model key", systemImage: "key") {
+                setup.pause()
+                Task { try? await Task.sleep(for: .milliseconds(350)); store.showModelProviders(adding: true) }
+            }.font(.system(size: 12)).disabled(store.importing)
             let problem = [store.sourceError, store.importError].filter { !$0.isEmpty }.joined(separator: " · ")
             if !problem.isEmpty { Label(problem, systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(.orange).textSelection(.enabled) }
         }

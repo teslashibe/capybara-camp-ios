@@ -153,6 +153,8 @@ let campCream = Color(hex: 0xF7F5EE)
 let campInk = Color(hex: 0x30392F)
 let campGreen = Color(hex: 0x4B6753)
 let campMuted = Color(hex: 0x85887D)
+// Warnings and errors: an orange dark enough to read on Camp's cream.
+let campWarning = Color(hex: 0xA34A12)
 extension Color {
     init(hex: UInt32) { self.init(red: Double((hex >> 16) & 255)/255, green: Double((hex >> 8) & 255)/255, blue: Double(hex & 255)/255) }
 }
@@ -334,6 +336,8 @@ final class TranscriptWatch {
     @Published var newSessionStarting: String?
     @Published var newSessionError = ""
     @Published var newSessionNeedsKey: ModelProviderKeyMissing?
+    // A New session sheet waiting for its profile's key in Model providers.
+    var pendingNewSession: NewSessionDraft?
     let sessionPermissions: LocalPermissions
     @Published var projectFilter = "all" { didSet { filterRevision += 1 } }
     let projects: LocalProjects
@@ -507,6 +511,7 @@ final class TranscriptWatch {
             self.openSharedPlan(id)
         }
         modelProviders.changed = { [weak self] in self?.refresh() }
+        modelProviders.keySaved = { [weak self] profile in self?.resumeNewSession(after: profile) }
         notifications.seedPlans(planning.tickets)
         notifications.openRequested = { [weak self] in Task { await self?.openPendingNotification() } }
         try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -647,10 +652,11 @@ final class TranscriptWatch {
                   current.root == planner.session.root, current.sourceID == planner.session.sourceID else {
                 throw CampError.message("This planner profile is no longer imported")
             }
-            if let backend = current.backend, backend.keyRequired, !ModelProviderKeys.store.contains(account: backend.keyAccount(root: current.root)) {
+            if let backend = current.backend, backend.keyRequired, !ModelProviderKeys.store.contains(account: backend.keyAccount) {
                 let missing = ModelProviderKeyMissing(profile: current.root, provider: backend.providerName)
                 self.showMissingKey(missing); throw missing
             }
+            if current.backend != nil && !references.isEmpty { throw CampError.message(ModelProviders.attachedSessionsRefusal) }
             let caps = self.availableModels(current).first { $0.id == planner.model }
             if let caps {
                 guard (planner.tuning.effort.isEmpty || caps.efforts.contains(planner.tuning.effort)), caps.speeds.contains(planner.tuning.speed) else {
@@ -1177,6 +1183,7 @@ final class TranscriptWatch {
         let references: [SessionReference]
         do { references = s.isPlan ? try implementationReferences(s, adding: mentions.references(for: s.id)) : mentions.references(for: s.id) }
         catch { banner = error.localizedDescription; return }
+        if s.backend != nil && !references.isEmpty { banner = ModelProviders.attachedSessionsRefusal; return }
         if let remote = cloudSessions[s.id] {
             let text = draft, model = modelChoices[s.id] ?? remote.model, choice = tuning(s)
             preparingPrompts.insert(s.id)
@@ -1533,7 +1540,13 @@ struct RootView: View {
                 ProjectSidebar(store: store, local: store.projects, cloud: store.cloud)
             }
             VStack(alignment: .leading, spacing: 10) {
-                HStack { Text("LOCAL PROFILES").font(.system(size: 10, weight: .semibold)).tracking(1.4).foregroundStyle(campMuted); Spacer(); Button { store.sourceSheet = true } label: { CampIconLabel(symbol: "plus") }.buttonStyle(.plain).accessibilityLabel("Add profile") }
+                HStack {
+                    Text("LOCAL PROFILES").font(.system(size: 10, weight: .semibold)).tracking(1.4).foregroundStyle(campMuted); Spacer()
+                    Menu {
+                        Button("Add profile folder…") { store.addSource() }
+                        Button("Add a model provider…") { store.showModelProviders(adding: true) }
+                    } label: { CampIconLabel(symbol: "plus") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Add profile")
+                }
                 ForEach(store.sources) { source in
                     Button { store.sourceFilter = source.id } label: {
                         HStack(alignment: .top, spacing: 7) {
@@ -1548,7 +1561,7 @@ struct RootView: View {
                         .help(source.backend.map { "Codex with \($0.providerName) · \(source.root)" } ?? source.root)
                         .contextMenu {
                             if source.provider == "Codex" { Button("New session") { store.newSession(source.id) } }
-                            if source.backend != nil { Button("Model provider settings") { store.showModelProviders(profile: source.root) } }
+                            if source.backend != nil { Button("Model providers") { store.showModelProviders(profile: source.root) } }
                         }
                 }
             }
@@ -1578,7 +1591,7 @@ struct RootView: View {
                 VStack(alignment: .leading, spacing: 5) { Text(headerTitle).font(.system(size: 23, weight: .semibold)).lineLimit(1); Text(headerSubtitle).font(.system(size: 12)).foregroundStyle(campMuted) }
                 Spacer()
                 if store.view == "Chat", let selected=store.selected { ProjectAssignmentMenu(store:store,session:selected) }
-                Button { store.newSession() } label: { Label("New session", systemImage: "plus") }.help("Start a Codex session in any profile")
+                Button { store.newSession() } label: { Label("New session", systemImage: "plus") }.help("Start a Codex session in any profile (⌘N)").keyboardShortcut("n", modifiers: .command)
                 Menu {
                     Button("Plan on this Mac", systemImage: "lightbulb") { store.newPlan(mode: .single, location: "Local") }
                     Button("Plan with comparison", systemImage: "bubble.left.and.bubble.right") { store.newPlan(mode: .comparison) }
@@ -1607,7 +1620,9 @@ struct RootView: View {
     private var headerSubtitle: String {
         if store.view == "Board" { return "\(store.filtered.count.formatted()) \(store.filtered.count == 1 ? "session" : "sessions") · Pick up where you left off" }
         if store.selectedChild != nil { return "Subagent of \(store.selected?.title ?? "")" }
-        return store.sharedPlanResult != nil ? "Planning · Shared Camp" : "\(store.selected?.displayProvider ?? "") · \(store.selected.map(store.projectSummary) ?? "")"
+        guard store.sharedPlanResult == nil else { return "Planning · Shared Camp" }
+        guard let selected = store.selected else { return "" }
+        return "\(selected.displayProvider) · \(store.projectSummary(selected))"
     }
 }
 
@@ -1855,14 +1870,23 @@ struct ChatView: View {
                         }
                         TextEditor(text: $store.draft).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 64, maxHeight: 84).padding(8).background(.white).clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(campInk.opacity(0.13)))
                         HStack(spacing: 10) {
-                            Text(store.chatRunning(s) ? "Steer now or queue for after this turn" : s.isCloud ? (store.executionSession(s)?.executionLocation == "cloud" ? "Saved to Camp · Runs in Cloud with the selected account" : "Saved to Camp · Runs on the session owner's Mac after approval") : store.activityFor(s) != nil ? "Open in \(s.provider) · Camp queue waits until it is closed" : s.isPlan || store.sessionPermissions.grants[s.id] != nil ? "\(store.credentialSummary(s)) · \(store.permissionSettings(s).summary)" : "\(store.credentialSummary(s)) · Chat-only local preview")
-                                .font(.system(size: 10)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+                            let chatOnly = !store.chatRunning(s) && !s.isCloud && store.activityFor(s) == nil && !s.isPlan && store.sessionPermissions.grants[s.id] == nil
+                            HStack(spacing: 0) {
+                                Text(store.chatRunning(s) ? "Steer now or queue for after this turn" : s.isCloud ? (store.executionSession(s)?.executionLocation == "cloud" ? "Saved to Camp · Runs in Cloud with the selected account" : "Saved to Camp · Runs on the session owner's Mac after approval") : store.activityFor(s) != nil ? "Open in \(s.provider) · Camp queue waits until it is closed" : chatOnly ? "\(store.credentialSummary(s)) · " : "\(store.credentialSummary(s)) · \(store.permissionSettings(s).summary)")
+                                // Chat only until Permissions allows more; the label opens it.
+                                if chatOnly {
+                                    Button("Chat only") { store.permissionSheet = s }.buttonStyle(.plain).foregroundStyle(campGreen).help("Open Permissions to let Codex edit files and run commands")
+                                }
+                            }.font(.system(size: 10)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 8)
-                            Button { contextQuery = ""; contextPicking = true } label: {
-                                Text("@ Context").padding(.horizontal, 6).frame(minHeight: 28).contentShape(Rectangle())
-                            }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(campGreen)
-                                .accessibilityLabel("Attach session context")
-                                .popover(isPresented: $contextPicking) { SessionContextPicker(store: store, destination: s, query: contextQuery) { contextPicking = false } }
+                            // Codex can't send Camp's context tools to a model provider yet.
+                            if s.backend == nil {
+                                Button { contextQuery = ""; contextPicking = true } label: {
+                                    Text("@ Context").padding(.horizontal, 6).frame(minHeight: 28).contentShape(Rectangle())
+                                }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(campGreen)
+                                    .accessibilityLabel("Attach session context")
+                                    .popover(isPresented: $contextPicking) { SessionContextPicker(store: store, destination: s, query: contextQuery) { contextPicking = false } }
+                            }
                             if store.chatRunning(s) || store.activityFor(s) != nil {
                                 Button("Queue") { store.enqueueDraft() }.disabled(store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).keyboardShortcut(.return, modifiers: [.command, .shift])
                             }
@@ -1877,7 +1901,11 @@ struct ChatView: View {
                             }
                         }
                     }.padding(20)
-                } else { Spacer(); Mascot(size: 120); Text("Choose a session to continue").foregroundStyle(campMuted); Spacer() }
+                } else {
+                    Spacer(); Mascot(size: 120); Text("Choose a session to continue").foregroundStyle(campMuted)
+                    Button("New session") { store.newSession() }.padding(.top, 6)
+                    Spacer()
+                }
             }.frame(maxWidth: .infinity)
         }
         .frame(width:bounds.size.width,height:bounds.size.height)
@@ -1890,7 +1918,7 @@ struct ChatView: View {
             else { store.children = [] }
         }
         .onChange(of: store.draft) { _, text in
-            if !contextPicking, let query = sessionMentionQuery(text) { contextQuery = query; contextPicking = true }
+            if !contextPicking, store.selected?.backend == nil, let query = sessionMentionQuery(text) { contextQuery = query; contextPicking = true }
         }
         .onChange(of: store.children.map(\.id)) { _, ids in
             if let child = pickedChild, !ids.contains(child.id) { pickedChild = nil }
@@ -1996,7 +2024,10 @@ struct ModelSettingsMenu: View {
     let selectModel: (String) -> Void
     let tune: (String?, String?) -> Void
     var showsSpeed: Bool { backend == nil || caps.speeds.contains { $0 != "standard" } }
-    private var spokenSettings: String { "\(displayedModel), \(effortTitle) effort" + (showsSpeed ? ", \(speedTitle)" : "") }
+    // Nor do its models without reasoning levels have an effort to choose.
+    var showsEffort: Bool { backend == nil || !caps.efforts.isEmpty }
+    private var tuningParts: [String] { (showsEffort ? ["\(effortTitle) effort"] : []) + (showsSpeed ? [speedTitle] : []) }
+    private var spokenSettings: String { ([displayedModel] + tuningParts).joined(separator: ", ") }
     var effortTitle: String { reported.map { $0.effort.map(Self.effortName) ?? "Not reported" } ?? Self.effortName(choice.effort) }
     var speedTitle: String { reported.map { $0.speed.map(Self.speedName) ?? "Speed not reported" } ?? Self.speedName(choice.speed) }
     // A provider profile's catalog names its models; show that name, not the ID.
@@ -2012,16 +2043,17 @@ struct ModelSettingsMenu: View {
         if expanded {
             ViewThatFits(in: .horizontal) {
                 GeometryReader { geometry in
-                    let unit = max(0, geometry.size.width - (showsSpeed ? 16 : 8)) / (showsSpeed ? 3.6 : 2.6)
+                    let columns = CGFloat((showsEffort ? 1 : 0) + (showsSpeed ? 1 : 0))
+                    let unit = max(0, geometry.size.width - 8 * columns) / (1.6 + columns)
                     HStack(alignment: .top, spacing: 8) {
                         modelField.frame(width: unit * 1.6)
-                        effortField.frame(width: unit)
+                        if showsEffort { effortField.frame(width: unit) }
                         if showsSpeed { speedField.frame(width: unit) }
                     }
                 }.frame(minWidth: 396).frame(height: 46)
                 VStack(alignment: .leading, spacing: 8) {
                     modelField
-                    HStack(alignment: .top, spacing: 8) { effortField; if showsSpeed { speedField } }
+                    HStack(alignment: .top, spacing: 8) { if showsEffort { effortField }; if showsSpeed { speedField } }
                 }.frame(minWidth: 220)
             }
         } else { compact }
@@ -2034,18 +2066,20 @@ struct ModelSettingsMenu: View {
                     .accessibilityValue("\(spokenSettings), current run")
             } else { settingsMenu }
             if !planningRow {
-                Text(showsSpeed ? "\(effortTitle) effort · \(speedTitle)" : "\(effortTitle) effort")
+                Text(tuningParts.joined(separator: " · "))
                     .font(.system(size: 9)).foregroundStyle(campMuted).lineLimit(1)
             }
-        }.help(([backend?.name ?? provider, displayedModel, effortTitle + " effort"] + (showsSpeed ? [speedTitle] : [])).joined(separator: " · "))
+        }.help(([backend?.name ?? provider, displayedModel] + tuningParts).joined(separator: " · "))
     }
     var settingsMenu: some View {
         Menu {
             Text(context)
             modelOptions
             Divider()
-            Menu("Effort · \(Self.effortName(choice.effort))") {
-                effortOptions
+            if showsEffort {
+                Menu("Effort · \(Self.effortName(choice.effort))") {
+                    effortOptions
+                }
             }
             if showsSpeed {
                 Menu("Speed · \(Self.speedName(choice.speed))") {

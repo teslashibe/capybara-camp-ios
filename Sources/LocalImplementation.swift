@@ -176,6 +176,7 @@ extension CampStore {
             banner = "The selected plan or executor changed. Review the settings again."; return
         }
         do {
+            if executor.session.backend != nil && !plan.current.sources.isEmpty { throw CampError.message(ModelProviders.attachedSessionsRefusal) }
             let context = try await inspectExecution(executor.session, permissions: executor.permissions)
             let contexts = try await resolveContexts(plan.current.sources, destination: executor.session)
             try mentions.record(plan.current.sources)
