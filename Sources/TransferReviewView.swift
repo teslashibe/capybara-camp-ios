@@ -16,6 +16,7 @@ struct TransferReviewView: View {
     @State private var approved = false
     @State private var previewPath: String?
     @State private var previewText = ""
+    @State private var confirmNoChanges = false
     private var job: TransferReviewJob? { transfer.job?.session.id==session.id ? transfer.job : nil }
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
@@ -32,7 +33,7 @@ struct TransferReviewView: View {
                 }
                 Text("Pinned Git revision · \(job.capture.baseCommit.prefix(12))").font(.system(size:11,design:.monospaced))
                 if let commits=job.capture.commits { TransferCommitSummaryView(commits:commits) }
-                Text("\(job.capture.files.count) reviewed project changes").font(.system(size:12,weight:.medium))
+                Text(Self.reviewedCount(job.capture.files.count)).font(.system(size:12,weight:.medium))
                 ForEach(job.capture.files) { file in
                     HStack { Image(systemName:file.deleted ? "minus.circle" : "doc.text");Text(file.path).lineLimit(2);Spacer();Text(file.deleted ? "Deleted" : ByteCountFormatter.string(fromByteCount:Int64(file.bytes),countStyle:.file)).foregroundStyle(campMuted)
                         Button {previewText="Reading captured file";previewPath=file.path} label:{Image(systemName:"doc.text.magnifyingglass")}
@@ -59,6 +60,9 @@ struct TransferReviewView: View {
                     Text("Cloud preparation verifies access through your selected GitHub account").font(.caption).foregroundStyle(campMuted)
                 }
                 if changes.files.isEmpty { Text("No working-tree changes").font(.caption).foregroundStyle(campMuted) }
+                let eligible=changes.eligiblePaths
+                let hints=changes.reviewHints(selected:selected.count,hasInput:input != nil,historySynced:history?.valid==true)
+                TransferSelectAllToggle(paths:eligible,selected:$selected)
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:8) {
                         ForEach(changes.files) { file in
@@ -75,12 +79,18 @@ struct TransferReviewView: View {
                     Button(action:back){Label("Back",systemImage:"chevron.left")}
                     Spacer()
                     Button("Review selected changes") {
-                        guard let input else{return}
-                        Task {await transfer.capture(local,session:session,input:input,paths:selected.sorted(),history:history,ancestor:changes.remoteBaseCommit,expectedHead:changes.baseCommit)}
-                    }.buttonStyle(.borderedProminent).disabled(input==nil || transfer.working || busy || selected.count>256 || history?.valid != true || changes.remoteBaseCommit==nil)
+                        // Nothing selected leaves every edit on this Mac; make that a choice.
+                        if selected.isEmpty && !eligible.isEmpty {confirmNoChanges=true} else {capture(changes)}
+                    }.buttonStyle(.borderedProminent).disabled(transfer.working || busy || !hints.isEmpty)
+                        .confirmationDialog("Leave all local changes on this Mac?",isPresented:$confirmNoChanges,titleVisibility:.visible) {
+                            Button("Continue without changes"){capture(changes)}
+                            Button("Cancel",role:.cancel){}
+                        } message: {Text(Self.noChangesMessage(eligible.count))}
                 }
-                if selected.count>256 {Text("Select no more than 256 files").font(.caption).foregroundStyle(.orange)}
-                if history?.valid != true {Text("Finish syncing this history before reviewing the move").font(.caption).foregroundStyle(campMuted)}
+                if selected.isEmpty && !eligible.isEmpty {Text("No local changes will move").font(.caption).foregroundStyle(campMuted)}
+                ForEach(hints,id:\.self) {hint in
+                    Text(hint).font(.caption).foregroundStyle(hint==TransferChanges.limitHint ? campWarning : campMuted)
+                }
             } else if transfer.working { ProgressView("Reading project changes") }
             if !transfer.error.isEmpty {
                 Text(transfer.error).font(.caption).foregroundStyle(.orange)
@@ -95,6 +105,8 @@ struct TransferReviewView: View {
             if let job,["complete","cancelled"].contains(job.phase) {await transfer.resetReview()}
             if job==nil {await transfer.inspect(local,repository:repositoryName,ref:input?.ref ?? "")}
         }
+        // Every selectable change starts selected; a new inspection starts over.
+        .onChange(of:transfer.changes,initial:true) {_,changes in selected=Set(changes?.eligiblePaths ?? [])}
         .popover(isPresented:Binding(get:{previewPath != nil},set:{if !$0 {previewPath=nil;previewText=""}})) {
             VStack(alignment:.leading,spacing:10) {
                 Text(previewPath ?? "Captured file").font(.headline)
@@ -146,6 +158,34 @@ struct TransferReviewView: View {
         }
     }
     private var cancelButton:some View {Button(transfer.cancelling ? "Cancelling…" : "Cancel transfer"){Task{await transfer.cancel()}}.disabled(transfer.cancelling)}
+    private func capture(_ changes:TransferChanges) {
+        guard let input else{return}
+        Task {await transfer.capture(local,session:session,input:input,paths:selected.sorted(),history:history,ancestor:changes.remoteBaseCommit,expectedHead:changes.baseCommit)}
+    }
+    static func reviewedCount(_ count:Int)->String {
+        count==0 ? "No local changes will move" : "\(count) reviewed project \(count==1 ? "change" : "changes")"
+    }
+    static func noChangesMessage(_ count:Int)->String {
+        "No files are selected, so the cloud session starts from your last commit and your \(count) uncommitted \(count==1 ? "change stays" : "changes stay") on this Mac"
+    }
+}
+
+/// One checkbox for every selectable change. It shows a mixed state while only some are selected.
+struct TransferSelectAllToggle: View {
+    let paths: [String]
+    @Binding var selected: Set<String>
+    var body: some View {
+        if !paths.isEmpty {
+            HStack {
+                Toggle(sources:paths.map {path in Binding(get:{selected.contains(path)},set:{if $0 {selected.insert(path)} else {selected.remove(path)}})},isOn:\.self) {
+                    Text(Self.label(paths.count))
+                }
+                Spacer()
+                Text("\(selected.count) selected").foregroundStyle(campMuted)
+            }.font(.caption)
+        }
+    }
+    static func label(_ count:Int)->String {count==1 ? "1 change" : "All \(count) changes"}
 }
 
 struct TransferCommitSummaryView: View {

@@ -238,8 +238,10 @@ login expiry and usage limits remain under the provider's control.
 Open **Run on** from the card or chat. Review the private transcript copy,
 provider account, GitHub identity, project repository and pinned revision.
 For a local session, open **Run on → Cloud**, choose the destination provider
-account and GitHub repository, then choose **Review move**. Select the working
-files to include, inspect the captured contents and exclusions, and choose
+account and GitHub repository, then choose **Review move**. Every working file
+that can move starts selected; clear the ones to keep on this Mac. Moving with
+none selected asks first, because the cloud session then starts from the last
+commit. Inspect the captured contents and exclusions, and choose
 **Prepare Cloud**. The review pins the current local Git commit. That commit
 must already be available in the selected remote repository.
 

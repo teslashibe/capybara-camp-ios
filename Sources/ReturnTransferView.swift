@@ -47,6 +47,8 @@ struct ReturnTransferView: View {
         }
         .onChange(of:sources.map(\.id)) { _, ids in if !ids.contains(sourceID) { sourceID = ids.first ?? "" } }
         .onChange(of:transfer.handoff?.id) { _, _ in contextApproved = false; executionApproved = false }
+        // Every selectable change starts selected; a new inspection starts over.
+        .onChange(of:transfer.changes,initial:true) { _, changes in selected = Set(changes?.eligiblePaths ?? []) }
         .popover(isPresented:Binding(get:{previewPath != nil},set:{if !$0 {previewPath = nil;previewText = ""}})) {
             VStack(alignment:.leading,spacing:10) {
                 Text(previewPath ?? "Captured file").font(.headline)
@@ -72,6 +74,7 @@ struct ReturnTransferView: View {
             if let changes = transfer.changes {
                 Text("Pinned Git revision · \(changes.baseCommit.prefix(12))").font(.system(size:11,design:.monospaced))
                 if changes.files.isEmpty { Text("No working-tree changes").font(.caption).foregroundStyle(campMuted) }
+                TransferSelectAllToggle(paths:changes.eligiblePaths,selected:$selected)
                 LazyVStack(alignment:.leading,spacing:10) {
                     ForEach(changes.files) { file in
                         Toggle(isOn:Binding(get:{selected.contains(file.path)},set:{if $0 {selected.insert(file.path)} else {selected.remove(file.path)}})) {

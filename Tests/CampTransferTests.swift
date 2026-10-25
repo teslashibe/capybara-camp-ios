@@ -5,7 +5,24 @@ import Foundation
         for _ in 0..<1000 {if await body(){return};try? await Task.sleep(for:.milliseconds(5))}
         preconditionFailure(label)
     }
+    @MainActor static func selection() {
+        let changes=TransferChanges(baseCommit:String(repeating:"a",count:40),branch:"main",files:[
+            .init(path:"a.swift",kind:"modified"),.init(path:".env",kind:"added",excluded:"credentials or provider data"),
+            .init(path:"b.swift",kind:"deleted"),.init(path:"link",kind:"added",excluded:"unsupported file")],remoteBaseCommit:String(repeating:"c",count:40))
+        precondition(changes.eligiblePaths==["a.swift","b.swift"],"Excluded files were selectable")
+        precondition(changes.reviewHints(selected:2,hasInput:true,historySynced:true).isEmpty)
+        precondition(changes.reviewHints(selected:0,hasInput:true,historySynced:true).isEmpty,"An empty selection is a choice, not a blocker")
+        precondition(changes.reviewHints(selected:257,hasInput:true,historySynced:true)==[TransferChanges.limitHint])
+        precondition(changes.reviewHints(selected:2,hasInput:true,historySynced:false)==["Finish syncing this history before reviewing the move"])
+        precondition(changes.reviewHints(selected:2,hasInput:false,historySynced:true)==["Go back and choose the cloud account and repository again"],"Missing input disabled review silently")
+        var unresolved=changes;unresolved.remoteBaseCommit=nil
+        precondition(unresolved.reviewHints(selected:2,hasInput:true,historySynced:true)==["Go back and choose the repository again so Camp can find the last shared commit"],"Missing ancestor disabled review silently")
+        precondition(TransferSelectAllToggle.label(1)=="1 change" && TransferSelectAllToggle.label(3)=="All 3 changes")
+        precondition(TransferReviewView.reviewedCount(0)=="No local changes will move" && TransferReviewView.reviewedCount(1)=="1 reviewed project change" && TransferReviewView.reviewedCount(2)=="2 reviewed project changes")
+        precondition(TransferReviewView.noChangesMessage(1).hasSuffix("1 uncommitted change stays on this Mac") && TransferReviewView.noChangesMessage(4).hasSuffix("4 uncommitted changes stay on this Mac"))
+    }
     @MainActor static func main()async throws {
+        selection()
         let root=FileManager.default.temporaryDirectory.appendingPathComponent("camp-transfer-"+UUID().uuidString)
         defer{try? FileManager.default.removeItem(at:root)}
         let scope=CloudScope(origin:"https://fixture.example",userId:UUID().uuidString,campId:UUID().uuidString)
@@ -127,6 +144,6 @@ import Foundation
         await unbound.capture(local,session:session,input:input,paths:[],history:staleHistory)
         precondition(unbound.job==nil && !unbound.error.isEmpty,"Capture accepted another cloud history revision")
         unbound.attach(scope:nil,credential:nil,transport:nil)
-        print("PASS: native transfer capture, claimed source, commit, rejection, lost-response restart, durable cancellation and source ownership")
+        print("PASS: native transfer selection, capture, claimed source, commit, rejection, lost-response restart, durable cancellation and source ownership")
     }
 }

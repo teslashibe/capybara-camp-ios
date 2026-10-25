@@ -1,13 +1,26 @@
 import Foundation
 import SwiftUI
 
-struct TransferChange: Codable, Identifiable, Sendable {
+struct TransferChange: Codable, Equatable, Identifiable, Sendable {
     var path: String; var kind: String; var excluded: String?
     var id: String { path }
 }
-struct TransferChanges: Codable, Sendable {
+struct TransferChanges: Codable, Equatable, Sendable {
     var baseCommit: String; var branch: String; var files: [TransferChange]
     var remoteBaseCommit: String? = nil
+    static let selectionLimit = 256
+    static let limitHint = "Select no more than 256 files"
+    /// Files that can be selected. Excluded files never move.
+    var eligiblePaths: [String] { files.compactMap { $0.excluded == nil ? $0.path : nil } }
+    /// Why the selected changes cannot be reviewed yet. Empty when they can.
+    func reviewHints(selected: Int, hasInput: Bool, historySynced: Bool) -> [String] {
+        var hints: [String] = []
+        if !hasInput { hints.append("Go back and choose the cloud account and repository again") }
+        else if remoteBaseCommit == nil { hints.append("Go back and choose the repository again so Camp can find the last shared commit") }
+        if !historySynced { hints.append("Finish syncing this history before reviewing the move") }
+        if selected > Self.selectionLimit { hints.append(Self.limitHint) }
+        return hints
+    }
 }
 struct TransferCapture: Codable, Sendable {
     struct CommitSummary: Codable, Sendable {
