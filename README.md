@@ -250,7 +250,7 @@ The capture binds their content revisions to the imported cloud revision and
 shows the subagent count. The source checks that same history before the final
 move, so an edit after review requires a fresh copy and review.
 
-Once the destination is ready, choose **Verify source** on the original Mac.
+Once the cloud is ready, choose **Pause and check** on the original Mac.
 Camp checks that the provider has stopped and the selected files still match.
 Review the destination permissions, then choose **Move to cloud**. The ticket
 keeps its main conversation and saved child transcripts as imported context.

@@ -136,13 +136,13 @@ struct TransferReviewView: View {
         case "preparing":
             ProgressView("Preparing the cloud workspace");cancelButton
         case "ready":
-            Text("The destination is ready. Verify that the source has stopped before moving.").font(.caption)
-            HStack {cancelButton;Spacer();Button("Verify source"){Task{await transfer.hold()}}.buttonStyle(.borderedProminent).disabled(busy || transfer.working)}
+            Text("Cloud is ready · Pause the session on this Mac and check its files").font(.caption)
+            HStack {cancelButton;Spacer();Button("Pause and check"){Task{await transfer.hold()}}.buttonStyle(.borderedProminent).disabled(busy || transfer.working)}
         case "holding":
-            ProgressView("Waiting for the source Mac to verify its files");cancelButton
+            ProgressView("Checking files on this Mac");cancelButton
         case "confirm":
             if let review = job.transfer?.attachmentReview { TransferAttachmentReviewView(review: review) }
-            Label("Source verified",systemImage:"checkmark").font(.caption)
+            Label("Paused on this Mac · Files match the review",systemImage:"checkmark").font(.caption)
             if job.input.purpose=="implementation" {
                 PermissionFields(provider:local.provider,catalog:catalog,selection:permissions)
                 Toggle("Allow this cloud session to use project tools with these permissions",isOn:$approved)
