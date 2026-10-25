@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct ReturnTransferView: View {
     @ObservedObject var store: CampStore
@@ -126,6 +127,7 @@ struct ReturnTransferView: View {
         case "confirm":
             if let review = transfer.handoff?.transfer?.attachmentReview { TransferAttachmentReviewView(review: review) }
             Label("Source verified",systemImage:"checkmark").font(.caption)
+            if let path = transfer.checkoutPath { TransferCheckoutLocation(path:path) }
             Text("Continues with imported context · The provider’s hidden runtime state is not transferred").font(.caption).foregroundStyle(campMuted)
             Toggle("Continue using the imported conversation history",isOn:$contextApproved)
             if transfer.handoff?.destination.target.purpose == "implementation" {
@@ -142,8 +144,28 @@ struct ReturnTransferView: View {
         case "complete":
             Label("Runs on This Mac",systemImage:"checkmark.circle").foregroundStyle(campGreen)
             Text("Continue from this ticket · The original history stays attached").font(.caption).foregroundStyle(campMuted)
+            if let path = transfer.checkoutPath { TransferCheckoutLocation(path:path) }
             Button("Done") { Task { await transfer.reset(); selected = []; contextApproved = false; executionApproved = false } }.disabled(transfer.working)
         default: EmptyView()
+        }
+    }
+}
+
+/// Where the restored files live on this Mac, with ways to open the folder.
+struct TransferCheckoutLocation: View {
+    let path: String
+    var body: some View {
+        VStack(alignment:.leading,spacing:6) {
+            Text("Local checkout").font(.system(size:12,weight:.medium))
+            Text(abbreviatedHome(path)).font(.system(size:11,design:.monospaced)).lineLimit(1).truncationMode(.middle)
+                .textSelection(.enabled).help(path)
+            HStack {
+                Button("Show in Finder",systemImage:"folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)]) }
+                Button("Open in Terminal",systemImage:"terminal") {
+                    guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.apple.Terminal") else { return }
+                    NSWorkspace.shared.open([URL(fileURLWithPath:path,isDirectory:true)],withApplicationAt:terminal,configuration:NSWorkspace.OpenConfiguration())
+                }
+            }.font(.caption)
         }
     }
 }
