@@ -134,6 +134,42 @@ import Foundation
         let keylessLaunch = try records(launches).last
         precondition(keylessLaunch?["providerKey"] == nil)
 
+        testCase("new session")
+        let created = root.appendingPathComponent("created.json")
+        let starter = CampStore(stateDirectory: root.appendingPathComponent("new-session"), conversationProcess: { fixtureProcess("new-session", [created.path]) })
+        starter.applyImport(ImportResult(sessions: [], sources: [source], errors: []))
+        starter.applyActivity(ActivityResult(activity: [], sessions: [], models: [source.id: catalog], errors: [:]))
+        precondition(starter.newSessionProfiles.map(\.id) == [source.id], "A provider profile with no sessions can start one")
+        starter.newSession(source.id)
+        precondition(starter.newSessionSheet?.sourceID == source.id && starter.defaultNewSessionModel(source.id) == "qwen3-coder")
+        precondition(!starter.startNewSession(source, cwd: root.appendingPathComponent("missing").path, model: "qwen3-coder", prompt: "Hello"))
+        precondition(starter.newSessionError == "Choose a project folder on this Mac")
+        precondition(starter.startNewSession(source, cwd: root.path, model: "glm-4.6", prompt: "Map the repository\nThen suggest tests"))
+        precondition(starter.newSessionStarting != nil && starter.conversations.count == 1)
+        let threadID = "Codex:\(home.path):22222222-2222-4222-8222-222222222222"
+        try await until { starter.selectedID == threadID }
+        precondition(starter.newSessionSheet == nil && starter.newSessionStarting == nil && starter.view == "Chat")
+        let thread = starter.sessions.first { $0.id == threadID }
+        precondition(thread?.sessionID == "22222222-2222-4222-8222-222222222222" && thread?.title == "Map the repository" && thread?.backend == source.backend && thread?.sourceLabel == "Venice AI")
+        precondition(starter.modelChoices[threadID] == "glm-4.6", "The chosen model applies to the new session's next turns")
+        try await until { starter.conversations.isEmpty }
+        let request = try records(created)[0], requested = request["session"] as! [String: Any]
+        precondition(request["newSession"] as? Bool == true && request["mode"] as? String == "chat" && request["executionApproved"] as? Bool == false)
+        precondition(requested["sessionID"] as? String == "" && requested["root"] as? String == home.path && requested["cwd"] as? String == root.path && requested["provider"] as? String == "Codex")
+        precondition(request["model"] as? String == "glm-4.6" && request["providerKey"] as? String == "test-key-not-real" && request["prompt"] as? String == "Map the repository\nThen suggest tests")
+        // Without a key the sheet keeps the message and offers Settings.
+        try keys.remove(account: "venice@" + home.path)
+        precondition(!starter.startNewSession(source, cwd: root.path, model: "glm-4.6", prompt: "Again"))
+        precondition(starter.newSessionError == "Add your Venice AI key in Settings > Model providers" && starter.newSessionNeedsKey?.profile == home.path)
+        // A launch that fails before Codex starts the thread keeps the sheet open with its message.
+        try keys.save("test-key-not-real", account: "venice@" + home.path, label: "Capybara Camp · Venice AI")
+        let rejecting = CampStore(stateDirectory: root.appendingPathComponent("rejected"), conversationProcess: { fixtureProcess("rejected") })
+        rejecting.applyImport(ImportResult(sessions: [], sources: [source], errors: []))
+        rejecting.newSession(source.id)
+        precondition(rejecting.startNewSession(source, cwd: root.path, model: "", prompt: "Hello"))
+        try await until { rejecting.newSessionStarting == nil }
+        precondition(rejecting.newSessionError == "Session ownership could not be verified" && rejecting.newSessionSheet != nil && rejecting.sessions.isEmpty && rejecting.conversations.isEmpty)
+
         testCase("settings flows")
         precondition(ModelProviders.recommended([ProviderModel(id: "a", label: "A"), ProviderModel(id: "b", label: "B", coding: true)]) == ["b", "a"])
         precondition(ModelProviders.recommended((0..<12).map { ProviderModel(id: "m\($0)", label: "M", coding: $0 % 2 == 0) }) == ["m0", "m2", "m4", "m6", "m8", "m10", "m1", "m3"])

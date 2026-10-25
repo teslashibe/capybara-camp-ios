@@ -330,6 +330,10 @@ final class TranscriptWatch {
     @Published var sourceError = ""
     @Published var projectSheet = false
     @Published var permissionSheet: CampSession?
+    @Published var newSessionSheet: NewSessionDraft?
+    @Published var newSessionStarting: String?
+    @Published var newSessionError = ""
+    @Published var newSessionNeedsKey: ModelProviderKeyMissing?
     let sessionPermissions: LocalPermissions
     @Published var projectFilter = "all" { didSet { filterRevision += 1 } }
     let projects: LocalProjects
@@ -377,7 +381,7 @@ final class TranscriptWatch {
     private var cachedRecentType = ""
     private var cachedRecent: [CampSession] = []
     private let stateDirectory: URL
-    private let conversationProcess: () throws -> Process
+    let conversationProcess: () throws -> Process
     private let decoder = JSONDecoder()
     var executionContextReader: ((CampSession) async throws -> ExecutionContext)?
     var permissionCatalogReader: ((CampSession) async throws -> PermissionCatalog)?
@@ -744,7 +748,10 @@ final class TranscriptWatch {
     }
     func selectModel(_ s: CampSession, _ model: String) {
         guard conversation(s) == nil else { return }
-        modelChoices[s.id] = model.isEmpty ? nil : model
+        rememberModel(model, for: s.id)
+    }
+    func rememberModel(_ model: String, for id: String) {
+        modelChoices[id] = model.isEmpty ? nil : model
         do {
             let url = stateDirectory.appendingPathComponent("models.json")
             try JSONEncoder().encode(modelChoices).write(to: url, options: .atomic)
@@ -1498,6 +1505,7 @@ struct RootView: View {
         .onChange(of: onboarding.presented) { _, showing in if !showing && !onboarding.error.isEmpty { store.banner = onboarding.error } }
         .sheet(isPresented: $store.projectSheet) { CampProjectsView(store: store, local: store.projects, cloud: store.cloud).campWindowBehavior() }
         .sheet(item: $store.permissionSheet) { SessionPermissionsView(store: store, session: $0).campWindowBehavior() }
+        .sheet(item: $store.newSessionSheet) { NewSessionView(store: store, draft: $0).campWindowBehavior() }
         .sheet(isPresented: $showCamp) { CampConnectionView(cloud: store.cloud).campWindowBehavior() }
         .sheet(item: $store.shareSheet) { session in CampShareView(store: store, cloud: store.cloud, sharing: store.sharing, session: session).campWindowBehavior() }
         .sheet(item: $store.planPromotionSheet) { session in PlanPromotionView(store: store, localID: session.id).campWindowBehavior() }
@@ -1539,6 +1547,7 @@ struct RootView: View {
                     }.buttonStyle(.plain).font(.system(size: 12))
                         .help(source.backend.map { "Codex with \($0.providerName) · \(source.root)" } ?? source.root)
                         .contextMenu {
+                            if source.provider == "Codex" { Button("New session") { store.newSession(source.id) } }
                             if source.backend != nil { Button("Model provider settings") { store.showModelProviders(profile: source.root) } }
                         }
                 }
@@ -1569,6 +1578,7 @@ struct RootView: View {
                 VStack(alignment: .leading, spacing: 5) { Text(headerTitle).font(.system(size: 23, weight: .semibold)).lineLimit(1); Text(headerSubtitle).font(.system(size: 12)).foregroundStyle(campMuted) }
                 Spacer()
                 if store.view == "Chat", let selected=store.selected { ProjectAssignmentMenu(store:store,session:selected) }
+                Button { store.newSession() } label: { Label("New session", systemImage: "plus") }.help("Start a Codex session in any profile")
                 Menu {
                     Button("Plan on this Mac", systemImage: "lightbulb") { store.newPlan(mode: .single, location: "Local") }
                     Button("Plan with comparison", systemImage: "bubble.left.and.bubble.right") { store.newPlan(mode: .comparison) }

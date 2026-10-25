@@ -367,6 +367,19 @@ func run(scenario string, args []string) error {
 		}
 		_ = emit(message{"type": "started"})
 		_ = emit(message{"type": "text", "text": "Recorded"})
+	case "new-session":
+		// The helper's new-thread event: Codex picked the id, the helper adds
+		// Camp's session and source ids.
+		if len(args) != 1 {
+			return errors.New("Missing launch trace")
+		}
+		if err := appendRecord(args[0], r); err != nil {
+			return err
+		}
+		root := text(object(r["session"])["root"])
+		_ = emit(message{"type": "session", "sessionID": "22222222-2222-4222-8222-222222222222", "id": "Codex:" + root + ":22222222-2222-4222-8222-222222222222", "sourceID": "Codex:" + root})
+		_ = emit(message{"type": "started"})
+		_ = emit(message{"type": "text", "text": "Started"})
 	case "planning":
 		if len(args) != 1 {
 			return errors.New("Missing planning trace")

@@ -10,7 +10,11 @@ extension CampStore {
     func showModelProviders(profile: String? = nil, replaceKey: Bool = false) {
         if let profile { modelProviders.selectedID = profile }
         if replaceKey, let profile { modelProviders.replacingKey = profile; modelProviders.choosingModels = "" }
-        sourceTab = "Models"; sourceSheet = true
+        sourceTab = "Models"
+        // A sheet can't present another while it is still dismissing.
+        guard newSessionSheet != nil else { sourceSheet = true; return }
+        newSessionSheet = nil
+        Task { try? await Task.sleep(for: .milliseconds(350)); sourceSheet = true }
     }
     // The composer footer names what pays for a turn.
     func credentialSummary(_ s: CampSession) -> String {
@@ -115,6 +119,9 @@ struct ModelProvidersView: View {
                 Button("Refresh models") { Task { await providers.refreshModels(profile) } }
                 Button(providers.hasKey(profile) ? "Replace key" : "Add key") { providers.choosingModels = ""; providers.replacingKey = profile.profile; replacement = "" }
                 Spacer()
+                if let source = store.sources.first(where: { $0.id == profile.sourceID }) {
+                    Button("New session") { store.sourceSheet = false; Task { try? await Task.sleep(for: .milliseconds(350)); store.newSession(source.id) } }
+                }
                 Button("Remove", role: .destructive) { removing = profile }
             }.font(.system(size: 12)).disabled(!providers.working.isEmpty)
             if providers.replacingKey == profile.profile { keyForm(profile) }

@@ -225,7 +225,9 @@ offered because cloud runners can't use them.
 
 Camp can start a new session in any Codex profile, including provider
 profiles: choose the profile, the project folder and the model, then write the
-first message. The session appears in the board like any other.
+first message. The session appears in the board like any other. It starts as a
+chat preview, and the sheet can open Permissions as soon as Codex creates the
+thread.
 
 ## Collaboration
 
