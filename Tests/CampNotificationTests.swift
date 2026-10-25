@@ -174,6 +174,18 @@ import Foundation
         store.notifications.pendingOpen = store.notifications.entries[0].id
         await settle()
         precondition(store.selectedID == session.id && store.notifications.unread == 0)
+        // A notice that can no longer open says so inside the open drawer and can be removed.
+        store.hasImportedSessions = true
+        store.notifications.record(key: "stale-notice", sessionID: "missing-session", title: "Gone", kind: "finished")
+        let stale = store.notifications.entries.first { $0.sessionID == "missing-session" }!.id
+        store.banner = ""; store.notificationSheet = true
+        store.notifications.pendingOpen = stale
+        await settle()
+        precondition(store.notificationProblem == NotificationOpenProblem(id: stale, message: "This session is no longer available", removable: true))
+        precondition(store.banner.isEmpty && store.notificationSheet, "The failure must stay in the drawer the person is using")
+        await store.notifications.remove(stale)
+        precondition(!store.notifications.entries.contains { $0.id == stale })
+        store.notificationSheet = false
         await store.notifications.flush(); await race.flush()
         precondition(Bridge.activeProcesses.isEmpty)
         // A plan-ready notice and an implementation notice share one plan version.

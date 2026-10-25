@@ -277,6 +277,8 @@ final class TranscriptWatch {
     let planPromotion: CampPlanPromotion
     let modelProviders: ModelProviders
     @Published var notificationSheet = false
+    // Why the notification just clicked in the drawer could not open.
+    @Published var notificationProblem: NotificationOpenProblem?
     @Published var notificationPlanVersion: Int?
     @Published var notificationMessageID: String?
     @Published var sharedPlanResult: CloudPlanningResult?
@@ -1552,7 +1554,7 @@ struct RootView: View {
             if !store.notificationSheet { CampNotificationToast(store: store, notices: store.notifications).padding(.horizontal, 25).padding(.bottom, 43) }
         }
         .onChange(of: store.notificationSheet) { _, showing in
-            if showing { store.notifications.dismissToast() } else { notificationButtonFocused = true }
+            if showing { store.notifications.dismissToast() } else { store.notificationProblem = nil; notificationButtonFocused = true }
         }
         .onChange(of: store.view) { _, value in store.observeHistory(); if value == "Chat" { store.loadHistory() } }
         .sheet(isPresented: $store.sourceSheet) { SourcesView(store: store).campWindowBehavior() }
