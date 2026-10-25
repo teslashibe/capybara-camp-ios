@@ -206,9 +206,10 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 	if err != nil || !isDir(session.Root) {
 		return errors.New("Restore the selected profile before resuming this session")
 	}
+	folder := session.CWD
 	session.CWD, err = canonical(session.CWD, a.Config.Home)
 	if err != nil || !isDir(session.CWD) {
-		return errors.New("Restore the original project folder before resuming this session")
+		return errors.New("Restore the project folder " + folder + " before resuming this session")
 	}
 	if request.NewSession && !a.withinFixture(session.Root) {
 		return errors.New("Development profiles must stay inside the fixture root")

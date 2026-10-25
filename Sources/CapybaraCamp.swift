@@ -33,6 +33,8 @@ struct CampSource: Codable, Identifiable, Equatable {
     let count: Int
     var backend: ModelProviderBackend? = nil
 }
+// Errors keep the warm banner; successes and notices use Camp's green.
+enum CampBannerTone: Equatable { case success, info, error }
 struct CampBannerAction {
     let message: String
     let title: String
@@ -342,7 +344,10 @@ final class TranscriptWatch {
         if controlsCloudTurn(selected), let head = cloud.live.head { return cloud.pendingControl(requestID:head.id,kind:"steer") }
         return conversation(selected)?.steering ?? false
     }
-    @Published var banner = ""
+    // A new message is an error unless showBanner gives it another tone.
+    @Published var banner = "" { didSet { if banner != oldValue { bannerTone = .error } } }
+    @Published private(set) var bannerTone = CampBannerTone.error
+    func showBanner(_ message: String, tone: CampBannerTone) { banner = message; bannerTone = tone }
     // Shown beside the banner while the banner still says this message.
     @Published var bannerAction: CampBannerAction?
     @Published var sourceSheet = false
@@ -523,7 +528,7 @@ final class TranscriptWatch {
         planPromotion.completed = { [weak self] localID, remoteID in
             guard let self else { return }
             if self.selectedID == localID, let local = self.planning.ticket(localID), !self.isBusy(local.session) { self.openSharedPlan(remoteID) }
-            self.banner = "Saved to Camp"
+            self.showBanner("Saved to Camp", tone: .success)
         }
         sharing.localChildren = { [weak self] session in self?.activityFor(session)?.children ?? [] }
         projects.changed = { [weak self] in self?.projectsChanged() }
@@ -987,7 +992,7 @@ final class TranscriptWatch {
                     guard childrenRequestID==requestID,subagentsParent?.id==s.id else{return}
                     guard result.valid(parent:remote.id) else{throw CampCloudError.invalidResponse}
                     children=result.displayChildren
-                    if result.cachedAt != nil {banner="Offline · Showing saved subagents"}
+                    if result.cachedAt != nil {showBanner("Offline · Showing saved subagents",tone:.info)}
                     else if banner=="Offline · Showing saved subagents" {banner=""}
                 } catch {if childrenRequestID==requestID{
                     if !childHistoryTransportUnavailable(error) {children=[];selectedChildID=nil}
@@ -1326,7 +1331,11 @@ final class TranscriptWatch {
             }
             if let restored = run.takePendingSteer() { self.restoreDraft(restored, for: s.id) }
             let visible = self.selected.map { self.conversation($0)?.id == run.id } ?? false
-            if visible { self.messages = run.messages; self.banner = result.message }
+            if visible {
+                self.messages = run.messages
+                self.showBanner(result.message, tone: result.state == "cancelled" ? .info : .error)
+                self.offerMissingFolder(s, message: result.message)
+            }
             if let execution, !self.planning.finishImplementation(s.id, executionID: execution.id, attempt: attempt, messages: run.messages, result: result) {
                 self.banner = self.planning.error
             }
@@ -1362,10 +1371,20 @@ final class TranscriptWatch {
             if let execution { _ = planning.finishImplementation(s.id, executionID: execution.id, attempt: attempt, messages: [], result: ConversationResult(state: "failed", message: error.localizedDescription, accepted: false)) }
             pauseQueue(s.id, true)
             let composerSend = queuedID == nil && completion == nil
-            if selectedID == s.id { if composerSend { draft = prompt }; banner = error.localizedDescription } else if composerSend { drafts[s.id] = prompt }
+            if selectedID == s.id { if composerSend { draft = prompt }; banner = error.localizedDescription; offerMissingFolder(s, message: banner) } else if composerSend { drafts[s.id] = prompt }
             if let missing = error as? ModelProviderKeyMissing { showMissingKey(missing) }
             return false
         }
+    }
+    // The helper won't resume a session whose project folder moved or was
+    // deleted. Offer to show the closest folder that still exists, so the
+    // project can be put back where the session expects it.
+    func offerMissingFolder(_ s: CampSession, message: String) {
+        guard message.contains("project folder"), s.cwd.hasPrefix("/"), !FileManager.default.fileExists(atPath: s.cwd) else { return }
+        var parent = URL(fileURLWithPath: s.cwd).deletingLastPathComponent()
+        while parent.path != "/" && !FileManager.default.fileExists(atPath: parent.path) { parent.deleteLastPathComponent() }
+        let folder = parent.path
+        bannerAction = CampBannerAction(message: message, title: "Show in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder) }
     }
     func stop() {
         if let s = selected, controlsCloudTurn(s), let remote = cloudSessions[s.id], let head = cloud.live.head {
@@ -1492,14 +1511,7 @@ struct RootView: View {
             Rectangle().fill(campInk.opacity(0.08)).frame(width: 1)
             VStack(spacing: 0) {
                 header
-                if !store.banner.isEmpty {
-                    HStack(alignment: .top) {
-                        Image(systemName: "info.circle"); Text(store.banner).textSelection(.enabled); Spacer()
-                        if let action = store.bannerAction, action.message == store.banner { Button(action.title) { action.perform() }.controlSize(.small) }
-                        Button { store.banner = "" } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
-                    }
-                        .font(.system(size: 12)).padding(14).background(Color(hex: 0xF5E7D4))
-                }
+                if !store.banner.isEmpty { CampBanner(store: store) }
                 // Give every workspace the available content bounds. Intrinsic
                 // minimum-size probing must not expand nested planning panes.
                 GeometryReader { bounds in
@@ -1689,6 +1701,31 @@ struct CampConnectionStatusRow: View {
                 Text(cloud.signedIn ? cloud.status : "No Camp connected").font(.system(size: 11, weight: .medium)).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain).help(cloud.error.isEmpty ? "Open Camp settings" : cloud.error)
+    }
+}
+
+struct CampBanner: View {
+    @ObservedObject var store: CampStore
+    var body: some View {
+        let tone = store.bannerTone
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: tone == .success ? "checkmark.circle" : tone == .info ? "info.circle" : "exclamationmark.triangle")
+                .foregroundStyle(tone == .error ? campWarning : campGreen).accessibilityHidden(true)
+            Text(store.banner).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if let action = store.bannerAction, action.message == store.banner { Button(action.title) { action.perform() }.controlSize(.small) }
+            Button { store.banner = "" } label: { Image(systemName: "xmark").frame(width: 28, height: 28).contentShape(Rectangle()) }
+                .buttonStyle(.plain).campFocusable().help("Dismiss message").accessibilityLabel("Dismiss message")
+        }
+        .font(.system(size: 12)).padding(.horizontal, 14).padding(.vertical, 6)
+        .background(tone == .error ? Color(hex: 0xF5E7D4) : campGreen.opacity(0.10))
+        // Successes clear themselves; errors and notices wait to be dismissed.
+        .task(id: store.banner) {
+            guard store.bannerTone == .success else { return }
+            let message = store.banner
+            try? await Task.sleep(for: .seconds(4))
+            if store.banner == message && store.bannerTone == .success { store.banner = "" }
+        }
     }
 }
 

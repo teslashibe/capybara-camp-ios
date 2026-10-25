@@ -155,6 +155,20 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(CampStore(stateDirectory: root).queued(a)[0].state == "needsReview")
         let queuePermissions = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent("queued-prompts.json").path)
         precondition(queuePermissions[.posixPermissions] as? Int == 0o600)
+        // Banners are errors unless marked otherwise; a missing project folder offers Finder.
+        store.banner = "Something failed"
+        precondition(store.bannerTone == .error)
+        store.showBanner("Saved to Camp", tone: .success)
+        precondition(store.bannerTone == .success && store.banner == "Saved to Camp")
+        store.banner = "Another failure"
+        precondition(store.bannerTone == .error)
+        let moved = CampSession(id: "moved", sessionID: "m", provider: "Codex", sourceID: a.sourceID, sourceLabel: a.sourceLabel, root: "/tmp", title: "Moved", cwd: root.path + "/gone/deeper", updated: 1, path: "", accountID: "", archived: false)
+        let missing = "Restore the project folder \(moved.cwd) before resuming this session"
+        store.banner = missing; store.offerMissingFolder(moved, message: missing)
+        precondition(store.bannerAction?.message == missing && store.bannerAction?.title == "Show in Finder")
+        store.bannerAction = nil; store.offerMissingFolder(a, message: "Restore the selected profile before resuming this session")
+        precondition(store.bannerAction == nil)
+        store.banner = ""
         let sync = CampStore(stateDirectory: root.appendingPathComponent("sync"))
         sync.sessions = [a, b]; sync.selectedID = a.id; sync.draft = "Keep my unsent words"
         sync.search = "apple"; sync.sourceFilter = "Codex"; sync.view = "Chat"
