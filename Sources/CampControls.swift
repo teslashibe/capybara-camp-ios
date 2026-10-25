@@ -73,6 +73,22 @@ struct CampErrorText: View {
     }
 }
 
+/// A provider, helper or Camp state as a plain sentence-case label, so raw
+/// values such as "unknown" or "needs_review" never reach the screen.
+func campStateLabel(_ value: String) -> String {
+    switch value {
+    case "", "unknown", "outcome_unknown": return "Status unavailable"
+    case "running", "started": return "Running"
+    case "waiting", "pending_approval": return "Waiting for approval"
+    case "needs_review", "needsReview": return "Needs review"
+    case "cancel_requested": return "Stopping"
+    case "claimed": return "Picked up"
+    default:
+        let words = value.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").lowercased()
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+}
+
 struct CampIconLabel: View {
     let symbol: String
     var body: some View {

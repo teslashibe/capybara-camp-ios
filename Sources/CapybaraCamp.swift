@@ -1784,7 +1784,7 @@ struct SessionCard: View {
     var statusText: String {
         if waiting { return session.isCloud && store.cloudSessions[session.id]?.ownerUserId != store.cloud.credential?.actor.userId ? "Waiting for the owner" : "Waiting for your approval" }
         guard let live else { return store.executionSession(session)?.executionLocation == "cloud" ? "Running in Cloud" : "Running in Camp" }
-        return live.state == "running" ? "Running in \(live.owner)" : live.state == "idle" ? "Open in \(live.owner)" : "\(live.owner) · \(live.state)"
+        return live.state == "running" ? "Running in \(live.owner)" : live.state == "idle" ? "Open in \(live.owner)" : "\(live.owner) · \(campStateLabel(live.state))"
     }
     var body: some View {
         CampTaskCard(store: store, session: session) {
@@ -1942,7 +1942,7 @@ struct ChatView: View {
                                             Text(child.phase.isEmpty ? child.workflow : child.phase).font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
                                         }
                                         Spacer(minLength: 0)
-                                        Text(child.status.capitalized).font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
+                                        Text(campStateLabel(child.status)).font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
                                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 5).padding(.vertical, 8)
                                         .background(pickedChild?.id == child.id ? Color(hex: 0xDFE5D8) : .clear).clipShape(RoundedRectangle(cornerRadius: 7))
                                         .contentShape(Rectangle())
@@ -1973,7 +1973,7 @@ struct ChatView: View {
                 } else if let s = store.selected {
                     chatHeader(s).padding(.horizontal, 22).padding(.vertical, 8)
                     if store.planning.ticket(s.id)?.implementation != nil { ImplementationStatusView(store: store, planning: store.planning, id: s.id) }
-                    if let live = store.activityFor(s) { Text("\(live.owner) · \(live.state) · Model choice applies to the next Camp reply").font(.system(size: 11)).foregroundStyle(campGreen).padding(.bottom, 8) }
+                    if let live = store.activityFor(s) { Text("\(live.owner) · \(campStateLabel(live.state)) · Model choice applies to the next Camp reply").font(.system(size: 11)).foregroundStyle(campGreen).padding(.bottom, 8) }
                     HStack { Text(s.sourceLabel).font(.system(size: 10, weight: .medium)); if !s.accountID.isEmpty { Text("· author \(s.accountID.prefix(8))").font(.system(size: 10)).foregroundStyle(campMuted) }; ExecutionLocationButton(store:store,session:s); Spacer(); Menu(store.stage(s).rawValue) { StageMoveItems(store: store, session: s, prefix: "") }.fixedSize().help("Board column").accessibilityLabel("Board column, \(store.stage(s).rawValue)") }.padding(.horizontal, 22).padding(.vertical, 10)
                     SessionContextChips(store: store, mentions: store.mentions, destination: s, transcriptStrip: true)
                       ScrollViewReader { proxy in

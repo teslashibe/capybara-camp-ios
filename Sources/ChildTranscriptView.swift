@@ -32,7 +32,7 @@ struct ChildTranscriptView: View {
                 Spacer(minLength: 8)
                 if child.status == "running" || child.status == "syncing" { ProgressView().controlSize(.mini) }
                 else { Circle().fill(campGreen).frame(width: 5, height: 5) }
-                Text(child.status.capitalized).lineLimit(1)
+                Text(campStateLabel(child.status)).lineLimit(1)
             }.font(.system(size: 10)).foregroundStyle(campMuted).padding(.horizontal, 22).padding(.vertical, 10)
             ScrollViewReader { proxy in
                 CampTranscriptViewport(padding: 25, pinned: $followLatest, followBottom: { proxy.scrollTo("child-bottom", anchor: .bottom) }) {

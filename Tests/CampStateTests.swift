@@ -43,6 +43,9 @@ private struct NoPromotionWork: CampPublishingTransport {
         // fail explicitly without probing for an alternate language runtime.
         do { _ = try Bridge.process("conversation"); preconditionFailure("Missing bundled helper accepted") }
         catch { precondition(error.localizedDescription.contains("bundled Go session helper is missing")) }
+        // Raw states never reach the screen as codes.
+        precondition(campStateLabel("unknown") == "Status unavailable" && campStateLabel("needs_review") == "Needs review")
+        precondition(campStateLabel("claimed") == "Picked up" && campStateLabel("completed") == "Completed" && campStateLabel("new_provider-state") == "New provider state")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = CampStore(stateDirectory: root)
