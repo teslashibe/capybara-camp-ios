@@ -66,12 +66,13 @@ struct CampShareView: View {
     }
     private func save(shared: Bool, adopt: Bool = false) {
         working = true
+        let stopping = !shared && !adopt && existing?.shared == true
         Task {
             defer { working = false }
             do {
                 try await sharing.configure(local: session, projectId: project, shared: shared, allowRequests: allowRequests && !providerProfile, adopt: adopt)
                 // The sheet closes, so say in the window that sharing stopped.
-                if !shared { store.banner = "Stopped sharing “\(session.title)”" }
+                if stopping { store.banner = "Stopped sharing “\(session.title)”" }
                 dismiss()
             }
             catch { self.error = error.localizedDescription }
