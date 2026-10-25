@@ -9,6 +9,10 @@ struct PlanningLocationLabel: View {
     }
 }
 
+// Camp plans start private, so labels follow the share setting instead of
+// calling every Camp plan shared.
+func planPrivacyLabel(_ shared: Bool) -> String { shared ? "Shared with Camp" : "Private to you" }
+
 extension CampStore {
     func newSharedPlan(mode: PlanningMode = .single) {
         guard let scope = cloud.scope, let project = cloud.projects.first(where:{ !$0.isArchived && "cloud:"+$0.id==projectFilter }) ?? cloud.projects.first(where:{ !$0.isArchived }) else { banner = "Connect to a Camp and add a project first"; return }
@@ -43,11 +47,11 @@ extension CampStore {
         let names = Dictionary(uniqueKeysWithValues: cloud.projects.map { ($0.id, $0.name) })
         let replacing = Set(sharedPlanning.drafts.compactMap(\.restartPlanID))
         var values = sharedPlanning.drafts.map { value in
-            CampSession(id: "camp-plan-draft:" + value.id, sessionID: value.id, provider: "Planning", sourceID: "camp-planning", sourceLabel: "Shared Camp",
+            CampSession(id: "camp-plan-draft:" + value.id, sessionID: value.id, provider: "Planning", sourceID: "camp-planning", sourceLabel: planPrivacyLabel(value.input.shared),
                 root: "", title: value.input.title, cwd: names[value.input.projectId] ?? "Shared project", updated: value.updatedAt.timeIntervalSince1970, path: "", accountID: cloud.scope?.userId ?? "", archived: false)
         }
         values += sharedPlanning.tickets.filter { !replacing.contains($0.id) }.map { value in
-            CampSession(id: "camp-plan:" + value.id, sessionID: value.id, provider: value.implementation?.provider ?? "Planning", sourceID: "camp-planning", sourceLabel: "Shared Camp",
+            CampSession(id: "camp-plan:" + value.id, sessionID: value.id, provider: value.implementation?.provider ?? "Planning", sourceID: "camp-planning", sourceLabel: planPrivacyLabel(value.shared),
                 root: "", title: value.title, cwd: names[value.projectId] ?? "Shared project", updated: value.updatedAt.timeIntervalSince1970, path: "", accountID: value.implementation?.ownerUserId ?? value.creatorUserId, archived: false, model: value.implementation?.model ?? "")
         }
         let prior = Set(sessions.filter(\.isSharedPlan).map(\.id)), current = Set(values.map(\.id))
@@ -112,11 +116,12 @@ struct SharedPlanningCard: View {
     var body: some View {
         let id = session.sessionID, draft = planning.draft(id), ticket = planning.tickets.first { $0.id == id }
         let mode = draft?.input.workflow ?? ticket?.workflow ?? .comparison
+        let shared = draft?.input.shared ?? ticket?.shared ?? false
         CampTaskCard(store: store, session: session) {
             HStack {
                 CampCardProvider(provider: ticket?.implementation?.provider ?? "Planning")
                 Spacer()
-                Image(systemName: "person.2").font(.system(size: 10)).foregroundStyle(campMuted).help("Shared Camp")
+                Image(systemName: shared ? "person.2" : "lock").font(.system(size: 10)).foregroundStyle(campMuted).help(planPrivacyLabel(shared)).accessibilityLabel(planPrivacyLabel(shared))
                 Menu { Button("Open plan") { store.open(session) };ProjectAssignmentMenu(store:store,session:session) } label: { Image(systemName: "ellipsis").foregroundStyle(campMuted).frame(width: 28, height: 28) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Plan actions for \(session.title)")
             }
@@ -180,7 +185,7 @@ struct SharedPlanningWorkspace: View {
                     HStack {
                         ProviderBadge(provider: "Planning")
                         Text(draft.input.workflow.title).font(.system(size: 12, weight: .medium))
-                        Text("Shared Camp").foregroundStyle(campMuted)
+                        Text(planPrivacyLabel(draft.input.shared)).foregroundStyle(campMuted)
                         Spacer()
                         Button { store.view = "Board" } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }.buttonStyle(.plain).help("Back to board").accessibilityLabel("Back to board")
                     }

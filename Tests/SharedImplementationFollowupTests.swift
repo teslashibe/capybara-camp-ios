@@ -119,6 +119,12 @@ actor FollowupFixture: CampPublishingTransport {
         try await store.sharedPlanning.install(implemented)
         precondition(store.stage(card) == .attention && store.boardSessions(.attention).contains { $0.id == boardID })
         precondition(store.sessions.filter { $0.id == boardID }.count == 1, "Implementation duplicated the planning card")
+        precondition(card.sourceLabel == planPrivacyLabel(plan.shared ?? false))
+        // A new Camp plan is private until it is shared, and its card says so.
+        let draftID = try await store.sharedPlanning.newDraft(input: CloudPlanningInput(title: "Private draft", projectId: plan.projectId, brief: "", shared: false, planners: []))
+        precondition(store.sessions.first { $0.id == "camp-plan-draft:" + draftID }?.sourceLabel == "Private to you", "A private Camp plan was labeled shared")
+        store.sharedPlanning.edit(draftID) { $0.shared = true }
+        precondition(store.sessions.first { $0.id == "camp-plan-draft:" + draftID }?.sourceLabel == "Shared with Camp", "A shared Camp plan kept its private label")
         let encoded = try CampWire.encoder().encode(CloudPlanSummary(implemented))
         let decoded = try CampWire.decoder().decode(CloudPlanSummary.self, from: encoded)
         precondition(decoded.implementation?.id == run.id && decoded.stage == .attention)
