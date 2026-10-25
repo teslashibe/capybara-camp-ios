@@ -16,6 +16,8 @@ struct CampConnectionView: View {
     @ObservedObject var cloud: CampConnection
     // Opened on top of another sheet, Your Camp must fit inside it.
     var size = CGSize(width: 620, height: 640)
+    // Opens a shared session by id so its transcript can be checked.
+    var openSession: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var projectName = ""
     @State private var inviteEmail = ""
@@ -53,7 +55,7 @@ struct CampConnectionView: View {
                 Text(cloud.status).font(.system(size: 12)).foregroundStyle(campMuted)
                 Text(cloud.server).font(.system(size: 11)).foregroundStyle(campMuted).textSelection(.enabled)
             }
-            CampWorkerStatusView(worker: cloud.worker)
+            CampWorkerStatusView(worker: cloud.worker, openTranscript: openSession.map { open in { open($0.request.sessionId) } })
             CampMembershipForm(cloud: cloud)
             if let current {
                 Divider()
@@ -235,7 +237,18 @@ struct CampWorkerStatusView: View {
     var implementationID: String? = nil
     var ordinaryOnly = false
     var showStatus = true
+    // Set where the transcript isn't already on screen behind the review.
+    var openTranscript: ((CloudAttempt) -> Void)? = nil
     @State private var reviewing: CloudAttempt?
+    @State private var outcome: String?
+    static let outcomes = ["completed", "failed", "cancelled"]
+    static func outcomeLabel(_ outcome: String) -> String {
+        switch outcome {
+        case "completed": return "Mark as completed"
+        case "failed": return "Mark as failed"
+        default: return "Mark as cancelled"
+        }
+    }
     var items: [CloudAttempt] { worker.issues.filter { (sessionID == nil || $0.request.sessionId == sessionID) && (implementationID == nil || $0.request.implementationId == implementationID) && (!ordinaryOnly || !$0.request.isIsolatedWork) } }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -252,17 +265,33 @@ struct CampWorkerStatusView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Review the interrupted request").font(.headline)
                 Text(attempt.request.promptLabel).lineLimit(5).font(.system(size: 12))
-                Text("Check the original session transcript before recording the outcome. Confirming a result will not send the prompt again.")
-                    .font(.system(size: 12)).foregroundStyle(campMuted)
+                Text("Check the session's transcript, then record what happened. Recording an outcome can't be undone, and the prompt won't be sent again.")
+                    .font(.system(size: 12)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+                if let openTranscript {
+                    Button("Open transcript", systemImage: "text.bubble") { reviewing = nil; openTranscript(attempt) }
+                }
                 HStack {
-                    Button("Back") { reviewing = nil }
+                    Button("Back") { reviewing = nil }.keyboardShortcut(.cancelAction)
                     Spacer()
-                    ForEach(["completed", "failed", "cancelled"], id: \.self) { outcome in
-                        Button("Mark " + outcome) { Task { await worker.confirm(attempt, outcome: outcome); reviewing = nil } }
-                    }
+                    ForEach(Self.outcomes, id: \.self) { value in Button(Self.outcomeLabel(value)) { outcome = value } }
                 }
             }.padding(24).frame(width: 580).campWindowBehavior()
+                .confirmationDialog("Record this outcome?", isPresented: Binding(get: { outcome != nil }, set: { if !$0 { outcome = nil } }), titleVisibility: .visible, presenting: outcome) { value in
+                    Button(Self.outcomeLabel(value)) { Task { await worker.confirm(attempt, outcome: value); reviewing = nil } }
+                    Button("Keep reviewing", role: .cancel) {}
+                } message: { _ in Text("You can't change the outcome later") }
         }
+    }
+}
+
+extension CampStore {
+    // Opens the session a Camp request ran in: this Mac's own copy when it is
+    // the source, otherwise the shared one.
+    @discardableResult func openCampSession(_ id: String) -> Bool {
+        guard let session = localSource(for: "camp:" + id) ?? sessions.first(where: { $0.id == "camp:" + id }) else {
+            banner = "This session isn't available on this Mac"; return false
+        }
+        open(session); return true
     }
 }
 

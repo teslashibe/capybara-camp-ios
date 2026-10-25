@@ -229,6 +229,9 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(store.sessions.contains { $0.id == localPlanID }, "Newer local work disappeared behind an old saved copy")
         store.planPromotion.attach(scope: nil, actor: nil, transport: nil, sessions: [])
         precondition(store.sessions.contains { $0.id == localPlanID })
+        // Review result's Open transcript reaches the session a request ran in.
+        precondition(store.openCampSession(visible.id) && store.selectedID == "camp:" + visible.id, "Open transcript did not open the request's session")
+        precondition(!store.openCampSession(UUID().uuidString) && store.banner == "This session isn't available on this Mac", "A missing session must say so")
         print("PASS: native state, transcript notifications, queues, rejected prompt recovery and archived history visibility")
     }
 }
