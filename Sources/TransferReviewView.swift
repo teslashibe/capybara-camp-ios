@@ -42,7 +42,7 @@ struct TransferReviewView: View {
                 }
                 if !job.capture.excluded.isEmpty {
                     DisclosureGroup("Excluded · \(job.capture.excluded.count) files") {
-                        ForEach(job.capture.excluded) { file in Text("\(file.path) · \(file.reason)").font(.caption).foregroundStyle(campMuted) }
+                        ForEach(job.capture.excluded) { file in Text("\(file.path) · \(file.label)").font(.caption).foregroundStyle(campMuted) }
                     }
                 }
                 Picker("Continue with",selection:.constant("Imported context")) {
@@ -69,7 +69,7 @@ struct TransferReviewView: View {
                             HStack {
                                 Toggle(isOn:Binding(get:{selected.contains(file.path)},set:{enabled in if enabled {selected.insert(file.path)} else {selected.remove(file.path)}})) {Text(file.path).lineLimit(2)}
                                     .disabled(file.excluded != nil)
-                                Spacer();Text(file.excluded ?? file.kind).foregroundStyle(campMuted)
+                                Spacer();Text(file.detail).foregroundStyle(campMuted)
                             }.font(.caption)
                         }
                     }

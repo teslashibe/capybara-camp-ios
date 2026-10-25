@@ -4,6 +4,26 @@ import SwiftUI
 struct TransferChange: Codable, Equatable, Identifiable, Sendable {
     var path: String; var kind: String; var excluded: String?
     var id: String { path }
+    /// The change kind, or why the file cannot move, in plain words.
+    var detail: String { Self.label(excluded ?? kind) }
+    /// Plain labels for the helper's change kinds and exclusion reasons.
+    static func label(_ value: String) -> String {
+        switch value {
+        case "added": return "Added"
+        case "modified": return "Modified"
+        case "deleted": return "Deleted"
+        case "credentials or provider data": return "Credentials or provider data"
+        case "policy": return "May contain credentials"
+        case "unsupported path": return "Unsupported file name"
+        case "unsupported file", "unsupported": return "Unsupported file type"
+        case "symlink": return "Symbolic link"
+        case "hardlink": return "Hard link"
+        case "unchanged": return "No changes"
+        default:
+            let words = value.replacingOccurrences(of: "_", with: " ")
+            return words.prefix(1).uppercased() + words.dropFirst()
+        }
+    }
 }
 struct TransferChanges: Codable, Equatable, Sendable {
     var baseCommit: String; var branch: String; var files: [TransferChange]
@@ -36,7 +56,10 @@ struct TransferCapture: Codable, Sendable {
         var path: String; var bytes: Int; var deleted: Bool; var beforeSha256: String?; var sha256: String?
         var id: String { path }
     }
-    struct Exclusion: Codable, Identifiable, Sendable { var path: String; var reason: String; var id: String { path } }
+    struct Exclusion: Codable, Identifiable, Sendable {
+        var path: String; var reason: String; var id: String { path }
+        var label: String { TransferChange.label(reason) }
+    }
     var payload: Data?; var payloadSha256: String; var reviewSha256: String
     var baseCommit: String; var branch: String; var files: [File]; var excluded: [Exclusion]
     var history:LocalHistoryBinding? = nil

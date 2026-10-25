@@ -10,6 +10,11 @@ import Foundation
             .init(path:"a.swift",kind:"modified"),.init(path:".env",kind:"added",excluded:"credentials or provider data"),
             .init(path:"b.swift",kind:"deleted"),.init(path:"link",kind:"added",excluded:"unsupported file")],remoteBaseCommit:String(repeating:"c",count:40))
         precondition(changes.eligiblePaths==["a.swift","b.swift"],"Excluded files were selectable")
+        precondition(changes.files.map(\.detail)==["Modified","Credentials or provider data","Deleted","Unsupported file type"])
+        for (raw,label) in [("policy","May contain credentials"),("symlink","Symbolic link"),("hardlink","Hard link"),("unsupported","Unsupported file type"),("unchanged","No changes"),("unsupported path","Unsupported file name"),("revision_conflict","Revision conflict")] {
+            precondition(TransferChange.label(raw)==label,"Raw reason reached the review: \(raw)")
+        }
+        precondition(TransferCapture.Exclusion(path:"x",reason:"policy").label=="May contain credentials")
         precondition(changes.reviewHints(selected:2,hasInput:true,historySynced:true).isEmpty)
         precondition(changes.reviewHints(selected:0,hasInput:true,historySynced:true).isEmpty,"An empty selection is a choice, not a blocker")
         precondition(changes.reviewHints(selected:257,hasInput:true,historySynced:true)==[TransferChanges.limitHint])

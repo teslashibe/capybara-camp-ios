@@ -78,7 +78,7 @@ struct ReturnTransferView: View {
                 LazyVStack(alignment:.leading,spacing:10) {
                     ForEach(changes.files) { file in
                         Toggle(isOn:Binding(get:{selected.contains(file.path)},set:{if $0 {selected.insert(file.path)} else {selected.remove(file.path)}})) {
-                            HStack { Text(file.path).lineLimit(2); Spacer(); Text(file.excluded ?? file.kind).foregroundStyle(campMuted) }
+                            HStack { Text(file.path).lineLimit(2); Spacer(); Text(file.detail).foregroundStyle(campMuted) }
                         }.disabled(file.excluded != nil).font(.caption)
                     }
                 }
@@ -105,7 +105,7 @@ struct ReturnTransferView: View {
                 }
                 if !review.excluded.isEmpty {
                     DisclosureGroup("Excluded · \(review.excluded.count) files") {
-                        ForEach(review.excluded) { Text("\($0.path) · \($0.reason)").font(.caption) }
+                        ForEach(review.excluded) { Text("\($0.path) · \($0.label)").font(.caption) }
                     }
                 }
                 Picker("\(session.provider) profile",selection:$sourceID) {
