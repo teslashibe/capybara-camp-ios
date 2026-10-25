@@ -14,12 +14,17 @@ struct CampConnectionButton: View {
 
 struct CampConnectionView: View {
     @ObservedObject var cloud: CampConnection
+    // Opened on top of another sheet, Your Camp must fit inside it.
+    var size = CGSize(width: 620, height: 640)
+    // Opens a shared session by id so its transcript can be checked.
+    var openSession: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var projectName = ""
     @State private var inviteEmail = ""
     @State private var inviteRole = "editor"
     @State private var generatedInvitation = ""
     @State private var working = false
+    @State private var confirmSignOut = false
 
     var current: CloudCamp? { cloud.camps.first { $0.id == cloud.selectedCampId } }
     var body: some View {
@@ -29,18 +34,18 @@ struct CampConnectionView: View {
                 Spacer()
                 if cloud.busy || working { ProgressView().controlSize(.small) }
                 Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }
-                    .buttonStyle(.plain).help("Close").accessibilityLabel("Close Camp settings")
+                    .buttonStyle(.plain).help("Close").accessibilityLabel("Close Camp settings").keyboardShortcut(.cancelAction)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    if cloud.signedIn { connected } else { CampSignInForm(cloud: cloud) }
+                    if cloud.signedIn { connected } else { CampSignInForm(cloud: cloud, primary: true) }
                     if !cloud.error.isEmpty {
                         CampErrorText(cloud.error, size: 12)
                             .textSelection(.enabled)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.padding(26).frame(width: 620, height: 640).background(campCream)
+        }.padding(26).frame(width: size.width, height: size.height).background(campCream)
     }
 
     var connected: some View {
@@ -50,7 +55,7 @@ struct CampConnectionView: View {
                 Text(cloud.status).font(.system(size: 12)).foregroundStyle(campMuted)
                 Text(cloud.server).font(.system(size: 11)).foregroundStyle(campMuted).textSelection(.enabled)
             }
-            CampWorkerStatusView(worker: cloud.worker)
+            CampWorkerStatusView(worker: cloud.worker, openTranscript: openSession.map { open in { open($0.request.sessionId) } })
             CampMembershipForm(cloud: cloud)
             if let current {
                 Divider()
@@ -87,8 +92,15 @@ struct CampConnectionView: View {
                 }
             }
             Divider()
-            Button("Sign out of Camp", role: .destructive) { run { await cloud.signOut() } }.disabled(working)
+            HStack {
+                if cloud.loginExpired { Button("Sign in again") { cloud.signInAgain() }.disabled(working) }
+                Button("Sign out of Camp", role: .destructive) { confirmSignOut = true }.disabled(working)
+            }
         }.textFieldStyle(.roundedBorder)
+            .confirmationDialog("Sign out of Camp?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) { run { await cloud.signOut() } }
+                Button(cloud.unsyncedChanges > 0 ? "Wait for sync" : "Cancel", role: .cancel) {}
+            } message: { Text(CampConnection.signOutMessage(unsynced: cloud.unsyncedChanges)) }
     }
     private func run(_ operation: @escaping @MainActor () async -> Void) {
         guard !working else { return }; working = true
@@ -100,6 +112,10 @@ struct CampConnectionView: View {
 // grants access to provider accounts or publishes any local sessions.
 struct CampSignInForm: View {
     @ObservedObject var cloud: CampConnection
+    // Return sends the code or signs in where this form is the sheet's main
+    // task. Embedded elsewhere, the host keeps its own default button.
+    var primary = false
+    @State private var resent = false
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Connect to your shared Camp").font(.headline)
@@ -110,16 +126,20 @@ struct CampSignInForm: View {
             TextField("Email address", text: $cloud.email).textContentType(.emailAddress)
                 .accessibilityLabel("Camp email address").disabled(cloud.codeRequested || cloud.busy)
             if cloud.codeRequested {
-                SecureField("Email code", text: $cloud.code).accessibilityLabel("Email verification code").disabled(cloud.busy)
+                Text(resent ? "We sent a new code to \(cloud.email)" : "Enter the code we sent to \(cloud.email)")
+                    .font(.system(size: 12)).foregroundStyle(campMuted)
+                TextField("Email code", text: $cloud.code).textContentType(.oneTimeCode)
+                    .accessibilityLabel("Email verification code").disabled(cloud.busy)
                 HStack {
-                    Button("Use a different address") { cloud.codeRequested = false; cloud.code = ""; cloud.error = "" }.disabled(cloud.busy)
+                    Button("Use a different address") { cloud.codeRequested = false; cloud.code = ""; cloud.error = ""; resent = false }.disabled(cloud.busy)
+                    Button("Resend code") { Task { await cloud.sendCode(); resent = cloud.codeRequested && cloud.error.isEmpty } }.disabled(cloud.busy)
                     Spacer()
                     Button("Sign in") { Task { await cloud.verifyCode() } }
-                        .buttonStyle(.borderedProminent).tint(campGreen).disabled(cloud.busy || cloud.code.isEmpty)
+                        .buttonStyle(.borderedProminent).tint(campGreen).keyboardShortcut(primary ? KeyboardShortcut.defaultAction : nil).disabled(cloud.busy || cloud.code.isEmpty)
                 }
             } else {
                 Button("Send sign-in code") { Task { await cloud.sendCode() } }
-                    .buttonStyle(.borderedProminent).tint(campGreen).disabled(cloud.busy || cloud.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(.borderedProminent).tint(campGreen).keyboardShortcut(primary ? KeyboardShortcut.defaultAction : nil).disabled(cloud.busy || cloud.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.textFieldStyle(.roundedBorder)
     }
@@ -170,7 +190,7 @@ struct CloudRequestQueueView: View {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(request.promptLabel).lineLimit(2)
-                            Text(stateName(request.state, cloud: request.executionLocation == "cloud")).foregroundStyle(campMuted)
+                            Text(Self.stateLabel(request.state, cloud: request.executionLocation == "cloud")).foregroundStyle(campMuted)
                             if let credit = cloud.requestCredit(request) { Text(credit).foregroundStyle(campMuted) }
                         }
                         Spacer()
@@ -185,7 +205,8 @@ struct CloudRequestQueueView: View {
                 }
                 ForEach(pending) { item in
                     HStack(alignment: .top) {
-                        Label(item.state == "pending" || item.state == "sending" ? "Saved on this Mac · Waiting to sync" : "Needs review · \(item.error)", systemImage: item.state == "pending" ? "clock" : "exclamationmark.circle")
+                        let waiting = item.state == "pending" || item.state == "sending"
+                        Label(waiting ? "Saved on this Mac · Waiting to sync" : "Needs review · \(item.problem)", systemImage: waiting ? "clock" : "exclamationmark.circle")
                             .foregroundStyle(campMuted)
                         Spacer()
                         if ["failed", "conflict"].contains(item.state) {
@@ -197,7 +218,8 @@ struct CloudRequestQueueView: View {
             }.font(.system(size: 11)).padding(12).background(campInk.opacity(0.035)).clipShape(RoundedRectangle(cornerRadius: 9))
         }
     }
-    private func stateName(_ state: String, cloud: Bool) -> String {
+    // Every request state reads as a sentence; raw states never reach the queue.
+    static func stateLabel(_ state: String, cloud: Bool) -> String {
         let location = cloud ? "in the cloud" : "on the owner's Mac"
         switch state {
         case "pending_approval": return "Waiting for the session owner's approval"
@@ -206,7 +228,10 @@ struct CloudRequestQueueView: View {
         case "started": return "Running \(location)"
         case "cancel_requested": return "Stopping \(location)"
         case "outcome_unknown": return "Delivery unconfirmed · The owner must review the transcript"
-        default: return state.replacingOccurrences(of: "_", with: " ").capitalized
+        case "completed": return "Completed"
+        case "failed": return "Failed"
+        case "cancelled": return "Cancelled"
+        default: return "Waiting for an update"
         }
     }
 }
@@ -217,7 +242,18 @@ struct CampWorkerStatusView: View {
     var implementationID: String? = nil
     var ordinaryOnly = false
     var showStatus = true
+    // Set where the transcript isn't already on screen behind the review.
+    var openTranscript: ((CloudAttempt) -> Void)? = nil
     @State private var reviewing: CloudAttempt?
+    @State private var outcome: String?
+    static let outcomes = ["completed", "failed", "cancelled"]
+    static func outcomeLabel(_ outcome: String) -> String {
+        switch outcome {
+        case "completed": return "Mark as completed"
+        case "failed": return "Mark as failed"
+        default: return "Mark as cancelled"
+        }
+    }
     var items: [CloudAttempt] { worker.issues.filter { (sessionID == nil || $0.request.sessionId == sessionID) && (implementationID == nil || $0.request.implementationId == implementationID) && (!ordinaryOnly || !$0.request.isIsolatedWork) } }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -234,17 +270,33 @@ struct CampWorkerStatusView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Review the interrupted request").font(.headline)
                 Text(attempt.request.promptLabel).lineLimit(5).font(.system(size: 12))
-                Text("Check the original session transcript before recording the outcome. Confirming a result will not send the prompt again.")
-                    .font(.system(size: 12)).foregroundStyle(campMuted)
+                Text("Check the session's transcript, then record what happened. Recording an outcome can't be undone, and the prompt won't be sent again.")
+                    .font(.system(size: 12)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+                if let openTranscript {
+                    Button("Open transcript", systemImage: "text.bubble") { reviewing = nil; openTranscript(attempt) }
+                }
                 HStack {
-                    Button("Back") { reviewing = nil }
+                    Button("Back") { reviewing = nil }.keyboardShortcut(.cancelAction)
                     Spacer()
-                    ForEach(["completed", "failed", "cancelled"], id: \.self) { outcome in
-                        Button("Mark " + outcome) { Task { await worker.confirm(attempt, outcome: outcome); reviewing = nil } }
-                    }
+                    ForEach(Self.outcomes, id: \.self) { value in Button(Self.outcomeLabel(value)) { outcome = value } }
                 }
             }.padding(24).frame(width: 580).campWindowBehavior()
+                .confirmationDialog("Record this outcome?", isPresented: Binding(get: { outcome != nil }, set: { if !$0 { outcome = nil } }), titleVisibility: .visible, presenting: outcome) { value in
+                    Button(Self.outcomeLabel(value)) { Task { await worker.confirm(attempt, outcome: value); reviewing = nil } }
+                    Button("Keep reviewing", role: .cancel) {}
+                } message: { _ in Text("You can't change the outcome later") }
         }
+    }
+}
+
+extension CampStore {
+    // Opens the session a Camp request ran in: this Mac's own copy when it is
+    // the source, otherwise the shared one.
+    @discardableResult func openCampSession(_ id: String) -> Bool {
+        guard let session = localSource(for: "camp:" + id) ?? sessions.first(where: { $0.id == "camp:" + id }) else {
+            banner = "This session isn't available on this Mac"; return false
+        }
+        open(session); return true
     }
 }
 

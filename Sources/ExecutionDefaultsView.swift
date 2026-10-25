@@ -9,6 +9,20 @@ struct ExecutionLocationPicker: View {
     }
 }
 
+extension ExecutionPreferences {
+    // What Cloud defaults still need before Save or Continue turns on.
+    var cloudChoiceHint: String? {
+        guard location == "Cloud" else { return nil }
+        let account = cloudAccounts.values.contains { !$0.isEmpty }
+        switch (projectID.isEmpty, account) {
+        case (true, false): return "Choose a project and at least one account"
+        case (true, true): return "Choose a project"
+        case (false, false): return "Choose at least one account"
+        case (false, true): return nil
+        }
+    }
+}
+
 struct ExecutionDefaultsForm: View {
     @ObservedObject var store: CampStore
     @ObservedObject var cloud: CampConnection
@@ -30,7 +44,7 @@ struct ExecutionDefaultsForm: View {
             Text("New plans").font(.system(size: 16, weight: .semibold))
             Text("Choose where new plans run. Existing tickets keep their saved settings.").font(.system(size: 12)).foregroundStyle(campMuted)
             ExecutionLocationPicker(selection: $preferences.location)
-            Picker("Single-plan provider", selection: $preferences.provider) {
+            Picker("Default provider", selection: $preferences.provider) {
                 Text("Automatic").tag("")
                 Text("Codex").tag("Codex")
                 Text("Claude").tag("Claude")
@@ -66,9 +80,15 @@ struct ExecutionDefaultsForm: View {
                         }
                     }
                 }
+                if let hint = preferences.cloudChoiceHint {
+                    Label(hint, systemImage: "info.circle").font(.system(size: 12)).foregroundStyle(campMuted)
+                }
                 Button("Manage cloud accounts") { showAccounts = true }
-                Text("Prepare a session in the selected project with Run on. New plans use a prepared workspace on the selected account and show it for review before starting. An unavailable account never falls back to Local.")
-                    .font(.system(size: 12)).foregroundStyle(campMuted)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("New plans use a workspace you prepared in this project with Run on")
+                    Text("You review the workspace before a plan starts")
+                    Text("An unavailable account never moves a plan to this Mac")
+                }.font(.system(size: 12)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
                 if !accounts.error.isEmpty { CampErrorText(accounts.error, size: 12) }
             }
             Text("Saved for this Mac and the current Camp login").font(.system(size: 11)).foregroundStyle(campMuted)

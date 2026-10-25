@@ -1565,7 +1565,7 @@ struct RootView: View {
         .sheet(isPresented: $store.projectSheet) { CampProjectsView(store: store, local: store.projects, cloud: store.cloud).campWindowBehavior() }
         .sheet(item: $store.permissionSheet) { SessionPermissionsView(store: store, session: $0).campWindowBehavior() }
         .sheet(item: $store.newSessionSheet) { NewSessionView(store: store, draft: $0).campWindowBehavior() }
-        .sheet(isPresented: $showCamp) { CampConnectionView(cloud: store.cloud).campWindowBehavior() }
+        .sheet(isPresented: $showCamp) { CampConnectionView(cloud: store.cloud, openSession: { store.openCampSession($0); showCamp = false }).campWindowBehavior() }
         .sheet(item: $store.shareSheet) { session in CampShareView(store: store, cloud: store.cloud, sharing: store.sharing, session: session).campWindowBehavior() }
         .sheet(item: $store.planPromotionSheet) { session in PlanPromotionView(store: store, localID: session.id).campWindowBehavior() }
         .sheet(item: $store.executionSheet) { session in RunLocationView(store:store,session:session).campWindowBehavior() }

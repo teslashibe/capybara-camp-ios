@@ -86,7 +86,7 @@ struct RunLocationView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack { Text(transferReview ? "Move to cloud" : "Run on").font(.title2); Spacer(); Button("Done") { dismiss() } }
+            HStack { Text(transferReview ? "Move to cloud" : "Run on").font(.title2); Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
             Text(session.title).font(.system(size: 14, weight: .medium)).lineLimit(2)
             if !transferReview {
                 Text("Currently \(currentLocation)").font(.system(size: 11)).foregroundStyle(campMuted)
@@ -140,9 +140,10 @@ struct RunLocationView: View {
             }
             .onChange(of: candidates.map(\.id)) { _, _ in chooseAccount() }
             .onChange(of: location) { _, _ in review = false; approved = false; localError = "" }
-            .sheet(isPresented: $manageAccounts) { VStack(alignment: .leading) { ScrollView { CampProviderAccountsView(cloud: cloud) }; HStack { Spacer(); Button("Done") { manageAccounts = false } } }.padding(24).frame(width: 600, height: 600).background(campCream) }
-            .sheet(isPresented: $manageGit) { VStack(alignment: .leading) { ScrollView { CampGitConnectionsView(cloud: cloud) }; HStack { Spacer(); Button("Done") { manageGit = false } } }.padding(24).frame(width: 600, height: 600).background(campCream) }
-            .sheet(isPresented: $connectCamp) { CampConnectionView(cloud: cloud) }
+            // Nested sheets fit inside Run on and, like every app sheet, let Quit through.
+            .sheet(isPresented: $manageAccounts) { VStack(alignment: .leading) { ScrollView { CampProviderAccountsView(cloud: cloud) }; HStack { Spacer(); Button("Done") { manageAccounts = false }.keyboardShortcut(.cancelAction) } }.padding(24).frame(width: 520, height: 540).background(campCream).campWindowBehavior() }
+            .sheet(isPresented: $manageGit) { VStack(alignment: .leading) { ScrollView { CampGitConnectionsView(cloud: cloud) }; HStack { Spacer(); Button("Done") { manageGit = false }.keyboardShortcut(.cancelAction) } }.padding(24).frame(width: 520, height: 540).background(campCream).campWindowBehavior() }
+            .sheet(isPresented: $connectCamp) { CampConnectionView(cloud: cloud, size: CGSize(width: 520, height: 540)).campWindowBehavior() }
     }
     var localForm: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -168,7 +169,7 @@ struct RunLocationView: View {
                     do { try await sharing.configure(local: session, projectId: projectID, shared: false, allowRequests: false, syncToCloud: true) }
                     catch { localError = error.localizedDescription }
                 }
-            }.disabled(copying || busy || projectID.isEmpty)
+            }.keyboardShortcut(.defaultAction).disabled(copying || busy || projectID.isEmpty)
         }
     }
     @ViewBuilder func cloudForm(_ remote: CloudSession) -> some View {
@@ -180,7 +181,7 @@ struct RunLocationView: View {
                     Text(workspace.transferId == nil ? "Cancel this preparation to review local files for the move" : "A reviewed move is already prepared for this session").font(.caption).foregroundStyle(campMuted)
                 } else if workspace.state == "ready" {
                     Text(current(workspace, session: remote) ? "Workspace ready" : "The project or session changed · Cancel preparation and choose a new workspace").font(.caption)
-                    Button("Review move") { review = true; approved = false }.disabled(busy || execution.working || execution.pending || !current(workspace, session: remote))
+                    Button("Review move") { review = true; approved = false }.keyboardShortcut(.defaultAction).disabled(busy || execution.working || execution.pending || !current(workspace, session: remote))
                 } else { Label(workspace.state == "cancel_requested" ? "Stopping preparation" : "Preparing workspace", systemImage: "clock").font(.caption) }
                 if workspace.id != execution.target?.workspaceId {
                     Button("Cancel preparation") { Task { await execution.cancel(workspace, session: remote) } }.disabled(execution.working || execution.pending)
@@ -223,7 +224,7 @@ struct RunLocationView: View {
             Button("Review move") {
                 if currentLocation == "Cloud" {prepare(remote)}
                 else if let choice = workspaceInput(remote) {transferInput=choice;transferReview=true}
-            }.disabled(busy || !candidates.contains(where: { $0.id == accountID }) || repositoryID == 0 || execution.working || execution.pending)
+            }.keyboardShortcut(.defaultAction).disabled(busy || !candidates.contains(where: { $0.id == accountID }) || repositoryID == 0 || execution.working || execution.pending)
         }
     }
     @ViewBuilder func reviewForm(_ workspace: CloudWorkspace, remote: CloudSession) -> some View {
@@ -239,7 +240,7 @@ struct RunLocationView: View {
             Button { review = false } label: { Image(systemName: "chevron.left"); Text("Back") }
             Spacer()
             Button("Use Cloud") { Task { await execution.assign(remote, workspace: workspace, permissions: permissions, approved: workspace.purpose == "implementation" && approved) } }
-                .buttonStyle(.borderedProminent).disabled(busy || execution.working || execution.pending || !current(workspace, session: remote) || execution.target?.location == "cloud" && execution.target?.workspaceId == workspace.id || workspace.purpose == "implementation" && !approved)
+                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy || execution.working || execution.pending || !current(workspace, session: remote) || execution.target?.location == "cloud" && execution.target?.workspaceId == workspace.id || workspace.purpose == "implementation" && !approved)
         }
         if execution.target?.location == "cloud", execution.target?.workspaceId == workspace.id { Label("Runs in Cloud", systemImage: "checkmark").font(.caption) }
     }
