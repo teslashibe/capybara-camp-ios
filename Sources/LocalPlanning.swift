@@ -45,6 +45,11 @@ enum PlanningConfirmation {
     static func restartMessage(running: Int, paused: Bool) -> String {
         stopping(running: running, paused: paused) + ". This version stays in history, and the new revision starts as a draft with the same brief."
     }
+    static func deleteDraftMessage(pending: Bool, restart: Bool) -> String {
+        if pending { return "This plan is waiting to sync. Camp cancels it as soon as it arrives." }
+        if restart { return "Discards this new revision. The current plan and its history stay in Camp." }
+        return "Removes the title, brief and planner choices. This can't be undone."
+    }
     private static func stopping(running: Int, paused: Bool) -> String {
         if running > 0 { return "Stops \(running) running \(running == 1 ? "turn" : "turns")" }
         return paused ? "Ends the paused plan" : "Stops the remaining turns"

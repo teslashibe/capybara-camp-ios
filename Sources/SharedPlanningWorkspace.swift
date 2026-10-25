@@ -167,6 +167,7 @@ struct SharedPlanningWorkspace: View {
     @State private var section = "Plans"
     @State private var focusedSlot: Int?
     @State private var destination: PlanningDestinationRequest?
+    @State private var confirmingDelete = false
     var body: some View {
         if let draft = planning.draft(id) {
             HStack(spacing: 0) {
@@ -248,15 +249,22 @@ struct SharedPlanningWorkspace: View {
                     }
                     if !planning.error.isEmpty { Text(planning.error).font(.caption).foregroundStyle(.orange) }
                     HStack {
-                        Text(planning.pending(id) ? "Waiting to sync" : "CLI token totals are reported when available; the turn limit is not a hard token or cost ceiling").font(.system(size: 10)).foregroundStyle(campMuted)
+                        Button(planning.pending(id) ? "Cancel planning" : "Delete draft", role: .destructive) { confirmingDelete = true }
                         Spacer()
                         let requirement = planning.pending(id) ? nil : draft.input.workflow.startRequirement(brief: draft.input.brief, budgetPolicy: draft.input.budgetPolicy)
                         if let requirement { Text(requirement).font(.system(size: 11)).foregroundStyle(campMuted) }
-                        Button("Cancel") { Task { await planning.cancelDraft(id) } }
+                        Button("Close") { store.view = "Board" }
                         Button("Start") { store.startSharedPlan(id) }.buttonStyle(.borderedProminent).tint(campGreen)
                             .disabled(planning.pending(id) || planning.executionNeedsReview(draft) || requirement != nil)
                     }
+                    Text(planning.pending(id) ? "Waiting to sync" : "CLI token totals are reported when available; the turn limit is not a hard token or cost ceiling").font(.system(size: 10)).foregroundStyle(campMuted)
                 }.padding(22).disabled(planning.pending(id) && draft.cancelRequested)
+                    .confirmationDialog(planning.pending(id) ? "Cancel this plan?" : "Delete this draft?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                        Button(planning.pending(id) ? "Cancel planning" : "Delete draft", role: .destructive) { Task { await planning.cancelDraft(id) } }
+                        Button(planning.pending(id) ? "Keep planning" : "Keep draft", role: .cancel) {}
+                    } message: {
+                        Text(PlanningConfirmation.deleteDraftMessage(pending: planning.pending(id), restart: draft.restartPlanID != nil))
+                    }
             }.disabled(!planning.ready).onChange(of: draft.input.workflow) { _, _ in focusedSlot = nil }
                 .onAppear { applyCardNavigation() }.onChange(of: store.planNavigation) { _, _ in applyCardNavigation() }
                 .sheet(item: $destination) { value in PlanningDestinationView(store: store, request: value).campWindowBehavior() }
