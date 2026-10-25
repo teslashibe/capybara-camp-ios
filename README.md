@@ -26,6 +26,7 @@ defines the full release scope.
 - Stream Camp-started replies, steer a running turn, and queue prompts
 - Choose the model, effort and supported speed for the next reply
 - Discover new sessions automatically and follow open transcript changes as the CLI writes them
+- Run Codex against Venice AI, OpenRouter, Hugging Face or a custom OpenAI-compatible endpoint, each as its own profile ([model providers](docs/model-providers.md))
 
 The public preview disables tools, hooks and MCP servers in Camp-started
 sessions. V1 development adds explicit [session permissions](docs/session-permissions.md)
@@ -41,7 +42,7 @@ not written or exposed through its activity interface.
 - Xcode Command Line Tools for building from source (`xcode-select --install`)
 - Go 1.26.10 or newer for building from source
 
-Provider subscriptions, login and model availability remain with the provider. You only need the CLI for the provider you want to use.
+Provider subscriptions, login and model availability remain with the provider. You only need the CLI for the provider you want to use. Model provider profiles need Codex CLI 0.163 or later and an API key from the provider.
 
 ## Download the public preview
 
@@ -381,6 +382,9 @@ queued prompts under `~/Library/Application Support/Capybara Camp`.
 `CAPY_SUPPORT` selects a separate absolute directory for testing. Provider
 credentials used locally stay in the provider's own storage. Import reads are
 local; sending a prompt uses the selected CLI and updates that provider's store.
+API keys for model provider profiles are the exception: Camp keeps them in the
+login Keychain, and each Codex launch only sees a loopback token that stops
+working when the launch ends. See [model providers](docs/model-providers.md).
 
 Cloud-only conversations and unreadable files belonging to other macOS users
 are not imported. v0.0.1 does not upload transcripts. V1 uploads a session only
@@ -491,6 +495,7 @@ schema and removes it on exit. It must never point at production.
 | [Projects](docs/projects.md) | Private/shared projects and repository links |
 | [Session context](docs/session-context.md) | `@` references, message ranges and source permissions |
 | [Session permissions](docs/session-permissions.md) | Provider policies, queues and approval changes |
+| [Model providers](docs/model-providers.md) | Venice AI, OpenRouter, Hugging Face and custom endpoint profiles, keys and the helper contract |
 | [Notifications](docs/notifications.md) | Toasts, inbox, desktop alerts and cross-device state |
 | [Cloud accounts](docs/cloud-accounts.md) | Account ownership, login and credential lifecycle |
 | [GitHub](docs/github.md) | GitHub App setup, repository authorization and checkouts |

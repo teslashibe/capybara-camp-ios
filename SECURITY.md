@@ -28,7 +28,12 @@ Imported content is untrusted. It is displayed as text, not rendered as active H
 V1 development builds support explicit session sharing and owner-only cloud
 copies. Camp device tokens are
 bound to the configured server origin, stored in the Keychain and never sent
-through redirects. Local provider credentials stay with their CLIs. Separate
+through redirects. Local provider credentials stay with their CLIs, except the
+API keys of model provider profiles. Camp keeps those in the login Keychain and
+passes them to the bundled helper on stdin. The helper's loopback proxy adds
+the key to provider requests, so Codex and the commands it runs only see a
+per-launch token that stops working when the launch ends. See
+[model providers](docs/model-providers.md). Separate
 cloud sign-in creates owner-bound credentials encrypted at rest by the service;
 other Camp members cannot read them. A private cloud copy does not grant shared
 access. The local
