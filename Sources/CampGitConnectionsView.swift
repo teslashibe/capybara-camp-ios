@@ -72,7 +72,7 @@ struct CampGitConnectionsView: View {
                     }
                     Divider()
                 }
-                if git.needsSignIn { Button("Sign in to Camp again") { Task { await cloud.signOut() } } }
+                if git.needsSignIn { Button("Sign in to Camp again") { cloud.signInAgain() } }
                 else if git.pending { Button("Retry GitHub setup") { Task { await git.begin() } }.disabled(git.working) }
                 else { Button("Connect GitHub", systemImage: "plus") { connect() }.disabled(git.working || !git.available) }
                 if git.working { ProgressView().controlSize(.small).accessibilityLabel("Updating GitHub connection") }

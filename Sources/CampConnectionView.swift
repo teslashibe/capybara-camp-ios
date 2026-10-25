@@ -20,6 +20,7 @@ struct CampConnectionView: View {
     @State private var inviteRole = "editor"
     @State private var generatedInvitation = ""
     @State private var working = false
+    @State private var confirmSignOut = false
 
     var current: CloudCamp? { cloud.camps.first { $0.id == cloud.selectedCampId } }
     var body: some View {
@@ -87,8 +88,15 @@ struct CampConnectionView: View {
                 }
             }
             Divider()
-            Button("Sign out of Camp", role: .destructive) { run { await cloud.signOut() } }.disabled(working)
+            HStack {
+                if cloud.loginExpired { Button("Sign in again") { cloud.signInAgain() }.disabled(working) }
+                Button("Sign out of Camp", role: .destructive) { confirmSignOut = true }.disabled(working)
+            }
         }.textFieldStyle(.roundedBorder)
+            .confirmationDialog("Sign out of Camp?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) { run { await cloud.signOut() } }
+                Button(cloud.unsyncedChanges > 0 ? "Wait for sync" : "Cancel", role: .cancel) {}
+            } message: { Text(CampConnection.signOutMessage(unsynced: cloud.unsyncedChanges)) }
     }
     private func run(_ operation: @escaping @MainActor () async -> Void) {
         guard !working else { return }; working = true

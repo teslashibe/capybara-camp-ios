@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import Darwin
 
 @main struct CampCloudTests {
     static var assertions = 0
@@ -62,8 +63,44 @@ import SQLite3
         try await reopened.ingest(scope:scope,removed:(value.id,value.revision))
         check(try await reopened.outbox(scope).isEmpty,"session revocation removes pending control text")
     }
+    // An expired login is replaced in place: the sign-in form returns with the
+    // email filled in, and unsent changes and saved history stay for the same
+    // person. Only Sign out clears them, and it says so first.
+    @MainActor static func signInAgainChecks() async throws {
+        check(CampConnection.signOutMessage(unsynced: 0).hasPrefix("Signing out clears every Camp's saved history and unsent changes"), "sign-out copy says what it clears")
+        check(CampConnection.signOutMessage(unsynced: 1).hasPrefix("1 change in this Camp hasn't synced yet. "), "sign-out copy counts one unsent change")
+        check(CampConnection.signOutMessage(unsynced: 3).hasPrefix("3 changes in this Camp haven't synced yet. "), "sign-out copy counts unsent changes")
+        // A bound but never listening loopback port refuses every request, so
+        // no real service receives the fixture token.
+        let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        check(socket >= 0, "reserve fixture port")
+        defer { Darwin.close(socket) }
+        var address = sockaddr_in(); address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET); address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(socket, $0, length) == 0 && getsockname(socket, $0, &length) == 0 } }
+        check(bound, "bind fixture port")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("camp-sign-in-again-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let scope = CloudScope(origin: "http://127.0.0.1:\(UInt16(bigEndian: address.sin_port))", userId: UUID().uuidString, campId: UUID().uuidString)
+        let vault = MemoryCampCredentials(), connection = CampConnection(directory: root, vault: vault, allowLoopback: true)
+        try vault.save(CloudCredential(origin: scope.origin, actor: CloudActor(userId: scope.userId, deviceId: UUID().uuidString, email: "fixture@example.com", name: "Fixture"), token: "camp_synthetic_fixture", expiresAt: Date().addingTimeInterval(86400)))
+        let cache = connection.cache!, value = session(scope)
+        try await cache.setMetadata("server", Data(scope.origin.utf8))
+        try await cache.setMetadata("selected:" + scope.userId, Data(scope.campId.utf8))
+        try await cache.ingest(scope: scope, session: value)
+        _ = try await cache.enqueue(scope: scope, method: "POST", path: "/v1/camps/\(scope.campId)/sessions/\(value.id)/requests", body: Data("{}".utf8), sessionID: value.id)
+        await connection.restore()
+        check(connection.signedIn && connection.unsyncedChanges == 1, "restored login counts its unsent change")
+        connection.signInAgain()
+        check(!connection.signedIn && !connection.codeRequested && connection.email == "fixture@example.com", "sign in again shows the form with the email filled in")
+        check(try vault.read(origin: scope.origin) == nil && connection.scope == nil && connection.pending.isEmpty, "the refused login is dropped")
+        let kept = try await cache.outbox(scope), saved = try await cache.sessions(scope)
+        check(kept.count == 1 && saved.map(\.id) == [value.id], "sign in again keeps unsent changes and saved history")
+    }
     @MainActor static func main() async throws {
         try streamProjectionChecks()
+        try await signInAgainChecks()
         let privacyScope = CloudScope(origin: "https://camp.example", userId: UUID().uuidString, campId: UUID().uuidString)
         var restricted = request(privacyScope, session: session(privacyScope))
         check(restricted.supportedWork && restricted.promptLabel == restricted.prompt, "older request retains its content contract")

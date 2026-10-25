@@ -817,4 +817,24 @@ import SwiftUI
             gitConnections.attach(transport: nil, credential: nil)
         } catch { self.error = "Could not revoke the Camp login. Reconnect and try signing out again" }
     }
+    // Changes the selected Camp still has to send. Sign-out deletes them.
+    var unsyncedChanges: Int { pending.filter { ["pending", "sending", "waiting"].contains($0.state) }.count }
+    nonisolated static func signOutMessage(unsynced: Int) -> String {
+        let waiting = unsynced == 0 ? "" : unsynced == 1 ? "1 change in this Camp hasn't synced yet. " : "\(unsynced) changes in this Camp haven't synced yet. "
+        return waiting + "Signing out clears every Camp's saved history and unsent changes from this Mac, and sessions you shared stop syncing from it. Your local sessions stay."
+    }
+    // The stream reports an expired or revoked login this way.
+    var loginExpired: Bool { signedIn && status == "Sign in to Camp again" }
+    // Replaces an expired or revoked login without signing out: the sign-in
+    // form returns, but cached history, share settings and unsent changes
+    // stay on this Mac and sync again once the same person signs back in.
+    func signInAgain() {
+        guard let credential else { return }
+        try? vault.remove(origin: credential.origin) // The server already refuses this token.
+        generation = UUID(); streamTask?.cancel(); flushTask?.cancel(); publishTask?.cancel(); notificationTask?.cancel(); notificationTask = nil
+        self.credential = nil; self.scope = nil; signedIn = false; camps = []; codeRequested = false; code = ""; email = credential.actor.email
+        status = "Sign in to Camp again"; error = ""; clearVisible()
+        providerAccounts.attach(transport: nil, credential: nil)
+        gitConnections.attach(transport: nil, credential: nil)
+    }
 }

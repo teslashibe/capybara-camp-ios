@@ -29,7 +29,7 @@ struct CampProviderAccountsView: View {
                     Divider()
                 }
                 if accounts.needsSignIn {
-                    Button("Sign in to Camp again") { Task { await cloud.signOut() } }.disabled(cloud.busy)
+                    Button("Sign in to Camp again") { cloud.signInAgain() }.disabled(cloud.busy)
                 } else if let pending = accounts.pendingAdd {
                     HStack {
                         Text("Adding \(pending.label)…").font(.system(size: 12))
