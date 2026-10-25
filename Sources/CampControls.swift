@@ -122,7 +122,7 @@ struct CampTaskCard<Heading: View, Models: View, Status: View, Actions: View>: V
         VStack(alignment: .leading, spacing: 6) {
             heading.frame(height: 28)
             Button { store.open(session) } label: {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(session.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
                         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .topLeading).frame(height: 32, alignment: .top)
                     Label(store.projectSummary(session), systemImage: "folder").font(.system(size: 10)).foregroundStyle(campMuted)
@@ -130,7 +130,7 @@ struct CampTaskCard<Heading: View, Models: View, Status: View, Actions: View>: V
                     // A provider profile's name is already on the card's provider row.
                     HStack { Text(session.backend != nil && session.sourceLabel == session.displayProvider ? "" : session.sourceLabel).lineLimit(1); Spacer(minLength: 4)
                         Text(Date(timeIntervalSince1970: session.updated), style: .relative).lineLimit(1)
-                    }.font(.system(size: 9)).foregroundStyle(campMuted).frame(height: 12)
+                    }.font(.system(size: 10)).foregroundStyle(campMuted).frame(height: 13)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).frame(height: 67)
             Rectangle().fill(Color(hex: 0xECECE7)).frame(height: 1)

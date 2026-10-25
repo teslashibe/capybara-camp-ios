@@ -1712,7 +1712,7 @@ struct SessionCard: View {
                     Text(store.stage(session).rawValue)
                 }
                 Spacer(minLength: 0)
-                if !store.queued(session).isEmpty { Text("\(store.queued(session).count) queued").font(.system(size: 9)).foregroundStyle(campMuted) }
+                if !store.queued(session).isEmpty { Text("\(store.queued(session).count) queued").font(.system(size: 10)).foregroundStyle(campMuted) }
             }
         } actions: {
             HStack { Button { store.open(session) } label: {
@@ -1747,7 +1747,7 @@ struct RecentSessionsList: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(s.title).font(.system(size: 12, weight: .medium)).lineLimit(2)
                                 Text("\(Text(s.displayProvider).foregroundColor(ProviderMark.ink(s.provider)))\(Text(" · \(store.projectSummary(s))").foregroundColor(campMuted))")
-                                    .font(.system(size: 9)).lineLimit(1)
+                                    .font(.system(size: 10)).lineLimit(1)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 7).padding(.vertical, 8)
                             .background(store.selectedID == s.id ? Color(hex: 0xEEEEE7) : .clear).clipShape(RoundedRectangle(cornerRadius: 6))
@@ -1814,7 +1814,7 @@ struct ChatView: View {
                                             Text(child.phase.isEmpty ? child.workflow : child.phase).font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
                                         }
                                         Spacer(minLength: 0)
-                                        Text(child.status.capitalized).font(.system(size: 9)).foregroundStyle(campMuted).lineLimit(1)
+                                        Text(child.status.capitalized).font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
                                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 5).padding(.vertical, 8)
                                         .background(pickedChild?.id == child.id ? Color(hex: 0xDFE5D8) : .clear).clipShape(RoundedRectangle(cornerRadius: 7))
                                         .contentShape(Rectangle())
@@ -2078,7 +2078,7 @@ struct ModelSettingsMenu: View {
             } else { settingsMenu }
             if !planningRow {
                 Text(tuningParts.joined(separator: " · "))
-                    .font(.system(size: 9)).foregroundStyle(campMuted).lineLimit(1)
+                    .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
             }
         }.help(([backend?.name ?? provider, displayedModel] + tuningParts).joined(separator: " · "))
     }
@@ -2164,7 +2164,7 @@ struct ModelSettingsMenu: View {
     private var modelLabelView: some View {
         HStack(spacing: 5) {
             if !planningRow { ProviderMark(provider: provider, size: 13, muted: true) }
-            Text(displayedModel).font(.system(size: planningRow ? 9 : 10)).foregroundStyle(campInk).lineLimit(1)
+            Text(displayedModel).font(.system(size: 10)).foregroundStyle(campInk).lineLimit(1)
         }.frame(minHeight: 24)
     }
 }
