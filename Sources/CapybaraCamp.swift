@@ -1890,10 +1890,23 @@ struct ChatView: View {
                                     .help("Open Permissions with workspace access and approvals when needed")
                             }.padding(.horizontal, 10).padding(.vertical, 6).background(campGreen.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 8))
                         }
-                        TextEditor(text: $store.draft).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 64, maxHeight: 84).padding(8).background(.white).clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(campInk.opacity(0.13)))
+                        TextEditor(text: $store.draft).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 64, maxHeight: 84)
+                            .accessibilityLabel("Message to \(s.displayProvider)").accessibilityHint(composerPrompt(s))
+                            .padding(8)
+                            .overlay(alignment: .topLeading) {
+                                if store.draft.isEmpty {
+                                    Text(composerPrompt(s)).font(.system(size: 13)).foregroundStyle(campMuted)
+                                        .padding(.horizontal, 13).padding(.vertical, 8).allowsHitTesting(false).accessibilityHidden(true)
+                                }
+                            }
+                            .background(.white).clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(campInk.opacity(0.13)))
                         HStack(spacing: 10) {
                             Text(store.chatRunning(s) ? "Steer now or queue for after this turn" : s.isCloud ? (store.executionSession(s)?.executionLocation == "cloud" ? "Saved to Camp · Runs in Cloud with the selected account" : "Saved to Camp · Runs on the session owner's Mac after approval") : store.activityFor(s) != nil ? "Open in \(s.provider) · Camp queue waits until it is closed" : store.chatOnly(s) ? store.credentialSummary(s) : "\(store.credentialSummary(s)) · \(store.permissionSettings(s).summary)")
                                 .font(.system(size: 11)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+                            // The helper takes prompts up to 64 KB; count down near the limit.
+                            let bytes = store.draft.utf8.count
+                            if bytes > 64 << 10 { CampErrorText("\(bytes >> 10) KB · Over the 64 KB limit", size: 11) }
+                            else if bytes > 56 << 10 { Text("\(bytes >> 10) of 64 KB").font(.system(size: 11)).foregroundStyle(campMuted) }
                             Spacer(minLength: 8)
                             // Codex can't send Camp's context tools to a model provider yet.
                             if s.backend == nil {
@@ -1933,12 +1946,17 @@ struct ChatView: View {
             else if let session = store.selected, let local = store.executionSource(session) { store.loadChildren(local) }
             else { store.children = [] }
         }
-        .onChange(of: store.draft) { _, text in
-            if !contextPicking, store.selected?.backend == nil, let query = sessionMentionQuery(text) { contextQuery = query; contextPicking = true }
+        .onChange(of: store.draft) { old, text in
+            if !contextPicking, store.selected?.backend == nil, sessionMentionTyped(from: old, to: text) { contextQuery = ""; contextPicking = true }
         }
         .onChange(of: store.children.map(\.id)) { _, ids in
             if let child = pickedChild, !ids.contains(child.id) { pickedChild = nil }
         }
+    }
+    private func composerPrompt(_ s: CampSession) -> String {
+        if store.chatRunning(s) { return "Steer this turn · ⌘↩ to steer, ⇧⌘↩ to queue" }
+        if store.activityFor(s) != nil { return "Queue a message for after \(s.provider) closes · ⇧⌘↩ to queue" }
+        return s.backend == nil ? "Message \(s.displayProvider) · Type @ to add context · ⌘↩ to send" : "Message \(s.displayProvider) · ⌘↩ to send"
     }
     private func chatHeader(_ session: CampSession) -> some View {
         ViewThatFits(in: .horizontal) {
