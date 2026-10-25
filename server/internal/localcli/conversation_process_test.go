@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -57,6 +59,9 @@ func runConversationCodexFixture() {
 		if method == "initialized" {
 			continue
 		}
+		if method == "thread/start" || method == "thread/resume" || method == "turn/start" {
+			captureFixture(map[string]any{"kind": "rpc", "method": method, "params": params})
+		}
 		result := map[string]any{}
 		switch method {
 		case "config/read":
@@ -95,6 +100,12 @@ func runConversationCodexFixture() {
 				out(codexCompleted())
 				continue
 			}
+			if flow == "provider" {
+				out(map[string]any{"id": message["id"], "result": map[string]any{"turn": map[string]any{"id": "active"}}})
+				out(codexEvent("item/agentMessage/delta", map[string]any{"threadId": params["threadId"], "turnId": "active", "itemId": "reply", "delta": providerFixtureRequest()}))
+				out(codexCompleted())
+				continue
+			}
 			if flow == "approval" {
 				// Collision with the outgoing RPC ID must stay a server request.
 				out(map[string]any{"id": message["id"], "method": "item/commandExecution/requestApproval", "params": map[string]any{"threadId": params["threadId"], "turnId": "active", "itemId": "cmd", "command": "echo synthetic"}})
@@ -126,6 +137,30 @@ func runConversationCodexFixture() {
 		}
 		out(map[string]any{"id": message["id"], "result": result})
 	}
+}
+
+var fixtureBaseURL = regexp.MustCompile(`base_url="([^"]+)"`)
+
+// providerFixtureRequest calls the provider the way Codex does: the base URL
+// from the launch flags and the bearer from CAMP_PROVIDER_TOKEN.
+func providerFixtureRequest() string {
+	match := fixtureBaseURL.FindStringSubmatch(strings.Join(os.Args, " "))
+	if match == nil {
+		return "no provider flags"
+	}
+	request, _ := http.NewRequest(http.MethodPost, match[1]+"/responses", strings.NewReader(`{"model":"fake/coder-1","stream":true,"input":"hi","client_metadata":{"x-codex-installation-id":"private"}}`))
+	request.Header.Set("Authorization", "Bearer "+os.Getenv("CAMP_PROVIDER_TOKEN"))
+	request.Header.Set("x-codex-turn-metadata", `{"installation_id":"private"}`)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return "proxy unreachable"
+	}
+	defer response.Body.Close()
+	data, _ := io.ReadAll(response.Body)
+	if response.StatusCode != http.StatusOK || !strings.Contains(string(data), "CAMP_OK") {
+		return "proxy failed " + response.Status
+	}
+	return "proxied CAMP_OK"
 }
 
 func runConversationClaudeFixture() {

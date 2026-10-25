@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -24,8 +25,15 @@ func (a *App) runtimeEnvironment(s Session) []string {
 			env[key] = value
 		}
 	}
-	for _, key := range []string{"OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL", "CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
+	for _, key := range []string{"OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL", "CODEX_HOME", "CLAUDE_CONFIG_DIR", providerTokenEnv} {
 		delete(env, key)
+	}
+	// Model-run commands can read Codex's own environment, so ambient provider
+	// keys never reach a provider profile's process.
+	if s.Provider == "Codex" && isFile(filepath.Join(s.Root, providerRecordFile)) {
+		for _, key := range providerEnvKeys {
+			delete(env, key)
+		}
 	}
 	if !a.isolated {
 		env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + env["PATH"]
@@ -51,6 +59,14 @@ func (a *App) runtimeEnvironment(s Session) []string {
 		result = append(result, key+"="+env[key])
 	}
 	return result
+}
+
+// providerEnvironment adds the per-launch proxy bearer. It is the only
+// provider credential a provider profile's Codex process ever holds.
+func (a *App) providerEnvironment(s Session, token string) []string {
+	env := a.runtimeEnvironment(s)
+	index := sort.SearchStrings(env, providerTokenEnv+"=")
+	return slices.Insert(env, index, providerTokenEnv+"="+token)
 }
 
 func (a *App) providerCommand(path string, args []string, cwd string, write bool) (string, []string, error) {

@@ -3,6 +3,7 @@ package localcli
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -57,6 +58,17 @@ func normalizePermissions(provider string, input PermissionSettings) (Permission
 		return nil, errors.New("Choose a supported provider")
 	}
 	return value, nil
+}
+
+// sessionPermissions also applies the profile's own limits. Codex's
+// auto_review reviewer asks the provider for an OpenAI model, so provider
+// profiles keep reviews with the user.
+func sessionPermissions(s Session, input PermissionSettings) (PermissionSettings, error) {
+	value, err := normalizePermissions(s.Provider, input)
+	if err == nil && value["reviewer"] == "auto_review" && s.Provider == "Codex" && isFile(filepath.Join(s.Root, providerRecordFile)) {
+		return nil, errors.New("Automatic review needs an OpenAI model, so model provider profiles use your review")
+	}
+	return value, err
 }
 
 func codexOverrides(settings PermissionSettings) (map[string]any, error) {
@@ -180,7 +192,19 @@ func (a *App) permissionCatalog(ctx context.Context, s Session) (PermissionCatal
 		result.Note = "Auto mode and bypass availability are checked by Claude for this account and model"
 		return result, nil
 	}
-	c, err := a.connect(ctx, s, []string{"codex", "app-server", "--stdio"}, false, nil)
+	command := []string{"codex", "app-server", "--stdio"}
+	record, err := readProviderRecord(s.Root)
+	if err != nil {
+		return result, err
+	}
+	if record != nil {
+		if err := a.requireProviderCodex(ctx, s.Root); err != nil {
+			return result, err
+		}
+		// The probe makes no model request, so it needs no proxy or key.
+		command = append(command, providerLaunchFlags(*record, s.Root, record.BaseURL)...)
+	}
+	c, err := a.connect(ctx, s, command, false, nil)
 	if err != nil {
 		return result, err
 	}
@@ -230,6 +254,9 @@ func (a *App) permissionCatalog(ctx context.Context, s Session) (PermissionCatal
 		}
 	}
 	for _, reviewer := range []string{"user", "auto_review"} {
+		if reviewer == "auto_review" && record != nil {
+			continue
+		}
 		if requirements["allowedApprovalsReviewers"] == nil || allowedString(requirements["allowedApprovalsReviewers"], reviewer) {
 			result.Reviewers = append(result.Reviewers, reviewer)
 		}

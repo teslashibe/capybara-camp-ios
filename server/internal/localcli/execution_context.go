@@ -84,9 +84,15 @@ func (a *App) executionContext(ctx context.Context, s Session, settings Permissi
 	if err != nil || s.CWD == "" || s.Root == "" || !isDir(root) || !isDir(cwd) {
 		return result, errors.New("Restore the selected project and profile before implementation")
 	}
-	selected, err := normalizePermissions(s.Provider, settings)
+	selected, err := sessionPermissions(Session{Provider: s.Provider, Root: root}, settings)
 	if err != nil {
 		return result, err
+	}
+	var record *providerRecord
+	if s.Provider == "Codex" {
+		if record, err = readProviderRecord(root); err != nil {
+			return result, err
+		}
 	}
 	paths := map[string]bool{}
 	if s.Provider == "Codex" {
@@ -120,6 +126,11 @@ func (a *App) executionContext(ctx context.Context, s Session, settings Permissi
 			pairs = append(pairs, asciiJSONString(key)+":"+asciiJSONString(selected[key]))
 		}
 		_, _ = io.WriteString(digest, "{"+strings.Join(pairs, ",")+"}")
+	}
+	if record != nil {
+		// Launch flags define a provider profile's model provider and tools.
+		// The per-launch proxy port is not part of the approved context.
+		_, _ = io.WriteString(digest, jsonValue(providerLaunchFlags(*record, root, record.BaseURL)))
 	}
 	var ordered []string
 	for path := range paths {

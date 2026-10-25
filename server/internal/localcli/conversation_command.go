@@ -126,7 +126,7 @@ func removeCommandFlag(command []string, flag string, value bool) ([]string, err
 }
 
 func executionCommand(session Session, validated []string, fresh bool, settings PermissionSettings) ([]string, error) {
-	selection, err := normalizePermissions(session.Provider, settings)
+	selection, err := sessionPermissions(session, settings)
 	if err != nil {
 		return nil, err
 	}

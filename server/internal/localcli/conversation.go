@@ -17,6 +17,10 @@ import (
 
 const maxConversationText = 2 << 20
 
+// ProviderKey is the API key of a Camp-managed provider profile, read from
+// the Keychain by the app; only the launch's loopback proxy holds it.
+// TeammateRequest marks a turn claimed from a shared Camp for someone else,
+// which provider profiles refuse because the owner's key would pay for it.
 type conversationRequest struct {
 	Session             Session                   `json:"session"`
 	Prompt              string                    `json:"prompt"`
@@ -32,7 +36,10 @@ type conversationRequest struct {
 	History             []HistorySource           `json:"-"`
 	ReadHistory         HistoryReader             `json:"-"`
 	RestoredHistory     *RestoredHistoryReference `json:"restoredHistory,omitempty"`
+	ProviderKey         string                    `json:"providerKey,omitempty"`
+	TeammateRequest     bool                      `json:"teammateRequest,omitempty"`
 	grant               *contextGrant
+	provider            *launchProvider
 	inferenceSystem     string
 	inferenceSystemFile string
 }
@@ -178,6 +185,10 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 		return errors.New("Project permissions require explicit execution approval")
 	}
 	session := request.Session
+	if request.NewSession && session.Provider == "Codex" && session.SessionID == "" {
+		// Codex chooses the new thread's id; this only names the run lock.
+		session.SessionID = "new-" + uuid.NewString()
+	}
 	promptLimit := 65536
 	if inference {
 		promptLimit = 1 << 20
@@ -197,6 +208,38 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 	if err != nil || !isDir(session.CWD) {
 		return errors.New("Restore the original project folder before resuming this session")
 	}
+	if request.NewSession && !a.withinFixture(session.Root) {
+		return errors.New("Development profiles must stay inside the fixture root")
+	}
+	record, err := readProviderRecord(session.Root)
+	if err != nil {
+		return err
+	}
+	if record != nil && session.Provider != "Codex" {
+		return errors.New("Model provider profiles run Codex sessions only")
+	}
+	if record == nil && request.ProviderKey != "" {
+		return errors.New("This profile doesn't use a provider API key")
+	}
+	if record != nil && request.TeammateRequest {
+		return errors.New("This profile uses your own API key, so it doesn't run teammates' requests")
+	}
+	if record != nil && (!validProviderKey(request.ProviderKey) || record.Preset != "custom" && request.ProviderKey == "") {
+		return errors.New("Add this provider's API key in Settings before sending")
+	}
+	if record != nil {
+		// Codex does not restore a thread's model on resume and would fall
+		// back to an OpenAI model, so a provider turn always names one.
+		if request.Model == "" {
+			request.Model = session.Model
+		}
+		if request.Model == "" {
+			request.Model = providerDefaultModel(session.Root)
+		}
+		if request.Model == "" {
+			return errors.New("Choose a model for this provider profile in Settings")
+		}
+	}
 	request.Session = session
 	if err = a.attachRestoredHistory(ctx, &request); err != nil {
 		return err
@@ -204,7 +247,7 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 	if session.IsSubagent && !planning {
 		return errors.New("Subagents are read-only in Camp. Continue their parent session")
 	}
-	request.Permissions, err = normalizePermissions(session.Provider, request.Permissions)
+	request.Permissions, err = sessionPermissions(session, request.Permissions)
 	if err != nil {
 		return err
 	}
@@ -245,6 +288,17 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 			return err
 		}
 	}
+	if record != nil {
+		if err := a.requireProviderCodex(ctx, session.Root); err != nil {
+			return err
+		}
+		proxy, err := startProviderProxy(record.BaseURL, request.ProviderKey, record.Headers)
+		if err != nil {
+			return err
+		}
+		defer proxy.Close()
+		request.provider = &launchProvider{record: *record, root: session.Root, proxy: proxy}
+	}
 	if len(request.Context) != 0 && !bytes.Equal(bytes.TrimSpace(request.Context), []byte("null")) || len(request.History) > 0 {
 		data := request.Context
 		if len(data) == 0 || bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
@@ -272,6 +326,9 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 		return err
 	}
 	env := a.runtimeEnvironment(session)
+	if request.provider != nil {
+		env = a.providerEnvironment(session, request.provider.proxy.token)
+	}
 	if request.grant != nil && session.Provider == "Claude" && !implementation {
 		filtered := env[:0]
 		for _, entry := range env {
@@ -300,6 +357,10 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 			if err := acquire(session.Provider + ":" + session.Root + ":" + id); err != nil {
 				return err
 			}
+			// Camp's session and source ids, so the app can select the new
+			// session before the next scan finds it.
+			event["id"] = session.Provider + ":" + session.Root + ":" + id
+			event["sourceID"] = session.Provider + ":" + session.Root
 		}
 		return emit(event)
 	}
@@ -315,6 +376,9 @@ func (a *App) conversationCommand(ctx context.Context, session Session, request 
 		if err != nil {
 			return nil, err
 		}
+		if request.provider != nil {
+			command = append(command, request.provider.flags()...)
+		}
 		if session.Provider == "Claude" && request.grant != nil {
 			command = append(command, "--mcp-config", jsonValue(map[string]any{"mcpServers": map[string]any{"camp_context": request.grant.server}}), "--append-system-prompt-file", request.grant.instructionsPath, "--system-prompt-snapshot", "off")
 		}
@@ -324,6 +388,9 @@ func (a *App) conversationCommand(ctx context.Context, session Session, request 
 		command, err := codexChatCommand(ctx, session, request.grant)
 		if err == nil && request.Mode == "inference" {
 			command = append(command, "-c", "project_doc_max_bytes=0")
+		}
+		if err == nil && request.provider != nil {
+			command = append(command, request.provider.flags()...)
 		}
 		return command, err
 	}

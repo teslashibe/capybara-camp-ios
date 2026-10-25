@@ -71,6 +71,17 @@ func codexTurn(connection turnConnection, request conversationRequest, controls 
 	if request.Model != "" {
 		params["model"] = request.Model
 	}
+	if provider := request.provider; provider != nil {
+		// A resumed thread needs its provider defined again, and the thread
+		// config must agree with the launch flags.
+		config, _ := params["config"].(map[string]any)
+		if config == nil {
+			config = map[string]any{}
+			params["config"] = config
+		}
+		config["model_providers"] = map[string]any{provider.record.ProviderID: providerTable(provider.record, provider.proxy.BaseURL())}
+		params["modelProvider"] = provider.record.ProviderID
+	}
 	method := "thread/resume"
 	if request.NewSession || request.Mode == "planning" || request.Mode == "inference" {
 		method = "thread/start"
