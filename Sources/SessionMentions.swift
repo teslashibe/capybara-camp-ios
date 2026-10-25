@@ -445,7 +445,7 @@ struct SessionContextPicker: View {
                     }
                 }
             }
-            if !error.isEmpty { Text(error).font(.system(size: 11)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+            if !error.isEmpty { CampErrorText(error, size: 11) }
         }.padding(16).frame(width: 480, height: 460).onAppear { searchFocused = true }
     }
     func load(_ source: CampSession) {

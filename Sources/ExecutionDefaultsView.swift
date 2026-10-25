@@ -69,7 +69,7 @@ struct ExecutionDefaultsForm: View {
                 Button("Manage cloud accounts") { showAccounts = true }
                 Text("Prepare a session in the selected project with Run on. New plans use a prepared workspace on the selected account and show it for review before starting. An unavailable account never falls back to Local.")
                     .font(.system(size: 12)).foregroundStyle(campMuted)
-                if !accounts.error.isEmpty { Text(accounts.error).font(.system(size: 12)).foregroundStyle(.orange) }
+                if !accounts.error.isEmpty { CampErrorText(accounts.error, size: 12) }
             }
             Text("Saved for this Mac and the current Camp login").font(.system(size: 11)).foregroundStyle(campMuted)
         }
@@ -93,9 +93,9 @@ struct ExecutionDefaultsEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             if !store.executionDefaultsMessage.isEmpty {
-                Label(store.executionDefaultsMessage, systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(.orange)
+                CampErrorText(store.executionDefaultsMessage, size: 12)
             }
-            if !defaults.error.isEmpty { Text(defaults.error).font(.system(size: 12)).foregroundStyle(.orange) }
+            if !defaults.error.isEmpty { CampErrorText(defaults.error, size: 12) }
             ExecutionDefaultsForm(store: store, preferences: $preferences)
             HStack {
                 if defaults.readable && defaults.value(for: cloud.scope) == preferences { Text("Saved").font(.system(size: 12)).foregroundStyle(campMuted) }

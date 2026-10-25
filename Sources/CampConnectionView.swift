@@ -35,8 +35,8 @@ struct CampConnectionView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     if cloud.signedIn { connected } else { CampSignInForm(cloud: cloud) }
                     if !cloud.error.isEmpty {
-                        Label(cloud.error, systemImage: "exclamationmark.circle")
-                            .font(.system(size: 12)).foregroundStyle(Color.orange).textSelection(.enabled)
+                        CampErrorText(cloud.error, size: 12)
+                            .textSelection(.enabled)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -258,7 +258,7 @@ struct SessionActivityView: View {
     var body: some View {
         DisclosureGroup("Activity", isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 5) {
-                if !error.isEmpty { Text(error).foregroundStyle(.orange) }
+                if !error.isEmpty { CampErrorText(error) }
                 else if entries.isEmpty { Text("No shared activity yet").foregroundStyle(campMuted) }
                 ForEach(entries) { entry in
                     Text("\(cloud.actorLabel(entry.actorUserId) ?? "You") \(entry.action) · \(entry.createdAt.formatted(date: .abbreviated, time: .shortened))")

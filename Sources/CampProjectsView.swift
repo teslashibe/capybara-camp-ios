@@ -98,8 +98,8 @@ struct CampProjectsView: View {
                     }
                 }.disabled(working || project?.isInbox==true || (shared && !store.canManageSharedProjects))
             }
-            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange) }
-            else if !shared && !local.error.isEmpty { Text(local.error).font(.caption).foregroundStyle(.orange) }
+            if !error.isEmpty { CampErrorText(error, size: 11) }
+            else if !shared && !local.error.isEmpty { CampErrorText(local.error, size: 11) }
             if shared && !pending.isEmpty {
                 Divider()
                 ForEach(Array(pending.prefix(8))) { item in

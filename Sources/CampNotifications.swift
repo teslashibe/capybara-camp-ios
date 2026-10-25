@@ -607,7 +607,7 @@ private struct CampNotificationSettings: View {
             }
             Text("Every completion stays in Notifications, even with banners turned off").font(.system(size: 11)).foregroundStyle(campMuted)
             if !notices.error.isEmpty {
-                Text(notices.error).font(.system(size: 11)).foregroundStyle(.orange)
+                CampErrorText(notices.error, size: 11)
                 Button("Open System Settings") { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Settings.app")) }
             }
             HStack { Button("Back", action: close); Spacer() }

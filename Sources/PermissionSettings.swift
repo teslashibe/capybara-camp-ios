@@ -174,7 +174,7 @@ struct PermissionFields: View {
                 }
             }
             if !accepted {
-                Text("Unavailable selection · \(selection.summary)").font(.caption).foregroundStyle(.red)
+                CampErrorText("Unavailable selection · \(selection.summary)", size: 11)
             }
             Text(catalog.note).font(.caption).foregroundStyle(campMuted)
         }
@@ -202,7 +202,7 @@ struct SessionPermissionsView: View {
                 Text("Your change applies to the next Camp turn").font(.caption).foregroundStyle(campMuted)
             }
             Text(preview ? "Chat preview keeps project tools disabled" : "Project tools will use these permissions in this profile and working folder. Required approvals and questions appear in chat.").font(.system(size: 12)).foregroundStyle(campMuted)
-            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+            if !error.isEmpty { CampErrorText(error, size: 11).textSelection(.enabled) }
             HStack {
                 Spacer()
                 Button("Cancel") { store.permissionSheet = nil }

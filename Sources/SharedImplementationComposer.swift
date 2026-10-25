@@ -105,9 +105,9 @@ struct SharedImplementationComposer: View {
             }
             if pending { Label("Saved on this Mac · Waiting to sync", systemImage: "clock").font(.caption).foregroundStyle(campMuted) }
             if !history.canContinue { Text("Follow-ups become available once the provider conversation is established").font(.caption).foregroundStyle(campMuted) }
-            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
-            if !planning.error.isEmpty { Text(planning.error).font(.caption).foregroundStyle(.orange) }
-            if !cloud.error.isEmpty { Text(cloud.error).font(.caption).foregroundStyle(.orange) }
+            if !error.isEmpty { CampErrorText(error, size: 11).textSelection(.enabled) }
+            if !planning.error.isEmpty { CampErrorText(planning.error, size: 11) }
+            if !cloud.error.isEmpty { CampErrorText(cloud.error, size: 11) }
         }.onChange(of: draft) { _, value in
             if let query = sessionMentionQuery(value), !contextPicking { contextQuery = query; contextPicking = true }
         }

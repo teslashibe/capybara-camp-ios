@@ -30,8 +30,7 @@ struct TransferAttachmentReviewView: View {
             Text("Attachments").font(.system(size: 12, weight: .medium))
             Text("\(review.files) files with contents · \(ByteCountFormatter.string(fromByteCount: review.bytes, countStyle: .file))")
             ForEach(review.unavailable) { group in
-                Text("\(group.count) \(group.kind) attachments · \(reason(group.state))")
-                    .foregroundStyle(.orange)
+                CampErrorText("\(group.count) \(group.kind) attachments · \(reason(group.state))")
             }
             if !review.unavailable.isEmpty {
                 Text("Unavailable attachments keep their references in the conversation, without file contents")

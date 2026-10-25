@@ -5,7 +5,38 @@ private struct NoPromotionWork: CampPublishingTransport {
 }
 
 @main struct CampStateTests {
+    // WCAG 2 contrast ratio between two sRGB hex colours.
+    static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        func linear(_ hex: UInt32, _ shift: UInt32) -> Double {
+            let value = Double((hex >> shift) & 255) / 255
+            return value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        func luminance(_ hex: UInt32) -> Double {
+            let red: Double = 0.2126 * linear(hex, 16)
+            let green: Double = 0.7152 * linear(hex, 8)
+            let blue: Double = 0.0722 * linear(hex, 0)
+            return red + green + blue
+        }
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+    static func blend(_ top: UInt32, _ opacity: Double, over base: UInt32) -> UInt32 {
+        var result: UInt32 = 0
+        for shift: UInt32 in [16, 8, 0] {
+            let upper: Double = Double((top >> shift) & 255) * opacity
+            let lower: Double = Double((base >> shift) & 255) * (1 - opacity)
+            result |= UInt32((upper + lower).rounded()) << shift
+        }
+        return result
+    }
     @MainActor static func main() async throws {
+        // Muted and warning text must stay readable on every surface they sit on,
+        // including the green-tinted selected rows in the sidebar.
+        let surfaces: [UInt32] = [CampPalette.cream, 0xFFFFFF, CampPalette.sidebar, 0xF5E7D4, 0xE4E3DE, 0xDFE5D8,
+            blend(CampPalette.green, 0.10, over: CampPalette.sidebar), blend(CampPalette.green, 0.10, over: CampPalette.cream)]
+        for text in [CampPalette.muted, CampPalette.warning] {
+            for surface in surfaces { precondition(contrast(text, surface) >= 4.5, String(format: "%06X on %06X is %.2f:1", text, surface, contrast(text, surface))) }
+        }
         do { _ = try Bridge.process("unsupported-fixture-action"); preconditionFailure("Unsupported helper action accepted") }
         catch { precondition(error.localizedDescription.contains("Unsupported local session action")) }
         // Test executables have no app bundle. Missing bundled helpers must

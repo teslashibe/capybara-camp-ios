@@ -56,7 +56,7 @@ struct PlanPromotionView: View {
                     }
                 }
                 if !error.isEmpty || !promotion.error.isEmpty {
-                    Text(error.isEmpty ? promotion.error : error).font(.system(size: 12)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    CampErrorText(error.isEmpty ? promotion.error : error, size: 12)
                 }
                 HStack {
                     if active != nil && !promotion.working {

@@ -57,6 +57,22 @@ private struct CampFocusOutline: View {
     }
 }
 
+/// An error or warning line: Camp's warning colour plus an icon, so colour is
+/// never the only sign that something needs attention. Without a size it
+/// takes the surrounding font.
+struct CampErrorText: View {
+    let message: String
+    var size: CGFloat?
+    init(_ message: String, size: CGFloat? = nil) { self.message = message; self.size = size }
+    var body: some View {
+        let line = HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+            Text(message).fixedSize(horizontal: false, vertical: true)
+        }.foregroundStyle(campWarning).accessibilityElement(children: .combine)
+        if let size { line.font(.system(size: size)) } else { line }
+    }
+}
+
 struct CampIconLabel: View {
     let symbol: String
     var body: some View {

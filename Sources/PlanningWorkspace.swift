@@ -348,7 +348,7 @@ struct PlanningWorkspace: View {
                     metadata: "\(planner.session.provider) · \(planner.model) · \(ModelMenu.effortName(planner.tuning.effort)) effort · \(ModelMenu.speedName(planner.tuning.speed))", fontSize: 12)
             }
             else { Text(step.state == "pending" ? "Waiting" : step.state.replacingOccurrences(of: "_", with: " ").capitalized).font(.system(size: 11)).foregroundStyle(campMuted) }
-            if !step.error.isEmpty { Text(step.error).font(.system(size: 11)).foregroundStyle(.orange) }
+            if !step.error.isEmpty { CampErrorText(step.error, size: 11) }
             if let count = step.usage.outputTokens { Text("\(count.formatted()) output tokens").font(.system(size: 10)).foregroundStyle(campMuted) }
         }
     }
@@ -387,7 +387,7 @@ struct PlanningWorkspace: View {
     }
     private func footer(_ plan: LocalPlan) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !planning.error.isEmpty { Text(planning.error).font(.system(size: 11)).foregroundStyle(.orange) }
+            if !planning.error.isEmpty { CampErrorText(planning.error, size: 11) }
             if plan.current.state == "needs_review" {
                 Text("An earlier provider turn may have completed. Review its history before starting over; a new revision uses allowance again.").font(.system(size: 11)).foregroundStyle(campMuted)
                 Toggle("I have reviewed the unconfirmed turn", isOn: $reviewedUnknown).toggleStyle(.checkbox).font(.system(size: 11))

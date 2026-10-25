@@ -43,7 +43,7 @@ struct ImplementationSetupView: View {
                     ImplementationPermissions(store: store, planning: planning, id: id, executor: executor)
                         .disabled(busy || plan.implementation?.active == true)
                     if plan.implementation?.state == "needs_review" {
-                        Text("The previous implementation has an unconfirmed outcome. A new implementation starts another provider session and may repeat work.").font(.system(size: 12)).foregroundStyle(.orange)
+                        CampErrorText("The previous implementation has an unconfirmed outcome. A new implementation starts another provider session and may repeat work.", size: 12)
                         Toggle("I reviewed the previous implementation", isOn: $reviewedUnknown).toggleStyle(.checkbox)
                     }
                     if plan.implementation?.active == true { Text("Stop the running implementation before choosing another executor").font(.caption).foregroundStyle(campMuted) }

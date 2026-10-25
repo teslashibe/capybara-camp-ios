@@ -35,7 +35,7 @@ struct ChildTranscriptView: View {
             ScrollViewReader { proxy in
                 CampTranscriptViewport(padding: 25, followBottom: { proxy.scrollTo("child-bottom", anchor: .bottom) }) {
                     VStack(alignment: .leading, spacing: 22) {
-                        if !error.isEmpty { Text(error).font(.system(size: 12)).foregroundStyle(Color.orange) }
+                        if !error.isEmpty { CampErrorText(error, size: 12) }
                         if parent.isCloud && cloudHasMore {
                             Button("Load earlier messages"){Task{await readCloud(more:true)}}.font(.caption).disabled(loading)
                         }

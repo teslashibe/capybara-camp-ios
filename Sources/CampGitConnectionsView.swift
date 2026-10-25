@@ -76,7 +76,7 @@ struct CampGitConnectionsView: View {
                 else if git.pending { Button("Retry GitHub setup") { Task { await git.begin() } }.disabled(git.working) }
                 else { Button("Connect GitHub", systemImage: "plus") { connect() }.disabled(git.working || !git.available) }
                 if git.working { ProgressView().controlSize(.small).accessibilityLabel("Updating GitHub connection") }
-                if !git.error.isEmpty { Label(git.error, systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+                if !git.error.isEmpty { CampErrorText(git.error, size: 12) }
             }
         }.textFieldStyle(.roundedBorder)
             .task(id: cloud.signedIn) {

@@ -149,12 +149,23 @@ enum CampError: LocalizedError {
     case message(String)
     var errorDescription: String? { if case .message(let value) = self { return value }; return nil }
 }
-let campCream = Color(hex: 0xF7F5EE)
-let campInk = Color(hex: 0x30392F)
-let campGreen = Color(hex: 0x4B6753)
-let campMuted = Color(hex: 0x85887D)
-// Warnings and errors: an orange dark enough to read on Camp's cream.
-let campWarning = Color(hex: 0xA34A12)
+// Camp's palette as hex so tests can check contrast. Muted and warning text
+// stay at WCAG AA (4.5:1) or better on cream, white, the sidebar and the
+// green-tinted selected rows.
+enum CampPalette {
+    static let cream: UInt32 = 0xF7F5EE
+    static let sidebar: UInt32 = 0xEFEEE6
+    static let ink: UInt32 = 0x30392F
+    static let green: UInt32 = 0x4B6753
+    static let muted: UInt32 = 0x5F6258
+    // Errors and warnings: a burnt orange dark enough for small text.
+    static let warning: UInt32 = 0x9A4A1F
+}
+let campCream = Color(hex: CampPalette.cream)
+let campInk = Color(hex: CampPalette.ink)
+let campGreen = Color(hex: CampPalette.green)
+let campMuted = Color(hex: CampPalette.muted)
+let campWarning = Color(hex: CampPalette.warning)
 extension Color {
     init(hex: UInt32) { self.init(red: Double((hex >> 16) & 255)/255, green: Double((hex >> 8) & 255)/255, blue: Double(hex & 255)/255) }
 }
@@ -1572,7 +1583,7 @@ struct RootView: View {
                 Text([store.importError, store.activityError].filter { !$0.isEmpty }.joined(separator: " · ").isEmpty ? "Live transcript updates · New sessions every 30s" : [store.importError, store.activityError].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
                 Button("Manage sources") { store.sourceSheet = true }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(campGreen)
             }.padding(14).background(.white.opacity(0.65)).clipShape(RoundedRectangle(cornerRadius: 12))
-        }.padding(22).frame(width: 224).frame(maxHeight: .infinity).background(Color(hex: 0xEFEEE6))
+        }.padding(22).frame(width: 224).frame(maxHeight: .infinity).background(Color(hex: CampPalette.sidebar))
     }
     func sourceButton(_ title: String, id: String, icon: String, count: Int) -> some View {
         Button { store.sourceFilter = id } label: {
@@ -1980,7 +1991,7 @@ struct PromptQueueView: View {
                                 Text("\(index + 1)").foregroundStyle(campMuted)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                                    if item.state == "needsReview" { Text("Unconfirmed delivery · Check the transcript before resubmitting").foregroundStyle(Color.orange) }
+                                    if item.state == "needsReview" { CampErrorText("Unconfirmed delivery · Check the transcript before resubmitting") }
                                     else if item.state == "sending" { Text("Starting…").foregroundStyle(campMuted) }
                                 }
                                 Button { store.editQueued(item) } label: { CampIconLabel(symbol: "pencil") }.help("Edit queued prompt").disabled(item.state == "sending")
@@ -2201,7 +2212,7 @@ struct SourcesView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         LocalProfileList(sources: store.sources)
                         Text("Add another account’s CODEX_HOME or CLAUDE_CONFIG_DIR folder. Cloud-only chats and unreadable macOS user folders are not imported. A saved chat’s author may differ from the account currently logged into that profile.").font(.system(size: 12)).foregroundStyle(campMuted)
-                        if !store.sourceError.isEmpty { Text(store.sourceError).font(.system(size: 12)).foregroundStyle(.orange) }
+                        if !store.sourceError.isEmpty { CampErrorText(store.sourceError, size: 12) }
                     }
                 } else if location == "Models" { ModelProvidersView(store: store) }
                 else if location == "Defaults" { ExecutionDefaultsEditor(store: store) }

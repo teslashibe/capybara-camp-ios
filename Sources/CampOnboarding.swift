@@ -161,10 +161,10 @@ struct CampOnboardingView: View {
                     case .project: project
                     case .defaults:
                         ExecutionDefaultsForm(store: store, preferences: $defaultsDraft)
-                        if !defaults.error.isEmpty { Text(defaults.error).font(.system(size: 12)).foregroundStyle(.orange) }
+                        if !defaults.error.isEmpty { CampErrorText(defaults.error, size: 12) }
                     case .ready: ready
                     }
-                    if !setup.error.isEmpty { Label(setup.error, systemImage: "exclamationmark.circle").foregroundStyle(.orange).font(.system(size: 12)).textSelection(.enabled) }
+                    if !setup.error.isEmpty { CampErrorText(setup.error, size: 12).textSelection(.enabled) }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(1)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
@@ -220,7 +220,7 @@ struct CampOnboardingView: View {
                 Task { try? await Task.sleep(for: .milliseconds(350)); store.showModelProviders(adding: true) }
             }.font(.system(size: 12)).disabled(store.importing)
             let problem = [store.sourceError, store.importError].filter { !$0.isEmpty }.joined(separator: " · ")
-            if !problem.isEmpty { Label(problem, systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(.orange).textSelection(.enabled) }
+            if !problem.isEmpty { CampErrorText(problem, size: 12).textSelection(.enabled) }
         }
     }
     private var camp: some View {
@@ -232,7 +232,7 @@ struct CampOnboardingView: View {
                     Text(cloud.status).font(.system(size: 12)).foregroundStyle(campMuted)
                     CampMembershipForm(cloud: cloud)
                 } else { CampSignInForm(cloud: cloud) }
-                if !cloud.error.isEmpty { Label(cloud.error, systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(.orange).textSelection(.enabled) }
+                if !cloud.error.isEmpty { CampErrorText(cloud.error, size: 12).textSelection(.enabled) }
             } else {
                 Text("Keep working locally, or connect to your team's Camp server to collaborate. You can add this later from Connect a Camp.").font(.system(size: 13)).foregroundStyle(campMuted)
             }
@@ -251,7 +251,7 @@ struct CampOnboardingView: View {
             if projectID == "new" { CampProjectFields(name: $projectName, repositories: $repositories) }
             Text("This project stays on your Mac. Assign cards to it from their project menu. Shared projects are available in Camp settings after connecting; linking a repository doesn't grant Git access.")
                 .font(.system(size: 12)).foregroundStyle(campMuted)
-            if !projects.error.isEmpty && projects.error != setup.error { Text(projects.error).font(.system(size: 12)).foregroundStyle(.orange) }
+            if !projects.error.isEmpty && projects.error != setup.error { CampErrorText(projects.error, size: 12) }
         }.disabled(setup.savingProject)
     }
     private var ready: some View {
@@ -264,7 +264,7 @@ struct CampOnboardingView: View {
             Text("Open a card to continue a chat. Choose Plan for one model, or Plan with comparison for two. New sessions appear automatically.").font(.system(size: 13)).foregroundStyle(campMuted)
             Toggle("Desktop notifications when work finishes", isOn: Binding(get: { notices.preferences.desktop }, set: { value in Task { await notices.enableDesktop(value) } }))
                 .toggleStyle(.checkbox).disabled(notices.permissionBusy)
-            if !notices.error.isEmpty { Text(notices.error).font(.system(size: 12)).foregroundStyle(.orange) }
+            if !notices.error.isEmpty { CampErrorText(notices.error, size: 12) }
             Text("You can revisit these steps from Capybara Camp → Set up Capybara Camp.").font(.system(size: 12)).foregroundStyle(campMuted)
         }
     }

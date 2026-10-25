@@ -79,11 +79,11 @@ struct TransferReviewView: View {
                         Task {await transfer.capture(local,session:session,input:input,paths:selected.sorted(),history:history,ancestor:changes.remoteBaseCommit,expectedHead:changes.baseCommit)}
                     }.buttonStyle(.borderedProminent).disabled(input==nil || transfer.working || busy || selected.count>256 || history?.valid != true || changes.remoteBaseCommit==nil)
                 }
-                if selected.count>256 {Text("Select no more than 256 files").font(.caption).foregroundStyle(.orange)}
+                if selected.count>256 {CampErrorText("Select no more than 256 files", size: 11)}
                 if history?.valid != true {Text("Finish syncing this history before reviewing the move").font(.caption).foregroundStyle(campMuted)}
             } else if transfer.working { ProgressView("Reading project changes") }
             if !transfer.error.isEmpty {
-                Text(transfer.error).font(.caption).foregroundStyle(.orange)
+                CampErrorText(transfer.error, size: 11)
                 if job==nil {Button(action:back){Label("Back",systemImage:"chevron.left")}}
                 Button("Retry") {
                     if job==nil {Task{await transfer.inspect(local,repository:repositoryName,ref:input?.ref ?? "")}} else {transfer.retry()}

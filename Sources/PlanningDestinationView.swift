@@ -119,7 +119,7 @@ struct PlanningDestinationView: View {
             }
             Text("This changes this planner's execution source. Its model settings and attached context stay the same. Selecting a destination does not start work.")
                 .font(.system(size: 12)).foregroundStyle(campMuted)
-            if !error.isEmpty { Label(error, systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(.orange) }
+            if !error.isEmpty { CampErrorText(error, size: 12) }
             HStack {
                 Button("Cancel") { dismiss() }.disabled(applying)
                 Spacer()
