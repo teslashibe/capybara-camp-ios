@@ -26,19 +26,38 @@ struct PermissionSettings: Codable, Equatable {
         if inherited { return "Inherit CLI settings" }
         return [profile, sandbox, approval, reviewer, claudeMode].filter { !$0.isEmpty }.map(Self.label).joined(separator: " · ")
     }
+    // Choices that let the CLI change files or run commands with fewer checks.
+    // Each one is confirmed before it applies.
+    var warnings: [String] {
+        var result: [String] = []
+        if sandbox == "danger-full-access" || profile == ":danger-full-access" { result.append("Full access turns off the sandbox, so Codex can change any file and run any command on this Mac") }
+        if approval == "never" { result.append("Never ask lets Codex run commands without checking with you first") }
+        if claudeMode == "bypassPermissions" { result.append("Bypass permissions lets Claude edit files and run commands without asking you first") }
+        return result
+    }
+    // What "Allow edits" offers a chat-only session: edits in its folder,
+    // with the CLI asking before anything riskier.
+    static func allowEdits(for provider: String) -> PermissionSettings {
+        provider == "Claude" ? PermissionSettings(claudeMode: "acceptEdits") : PermissionSettings(sandbox: "workspace-write", approval: "on-request")
+    }
+    var dangerAction: String {
+        guard warnings.count == 1 else { return "Apply these permissions" }
+        if claudeMode == "bypassPermissions" { return "Bypass permissions" }
+        return approval == "never" ? "Allow without asking" : "Allow full access"
+    }
     static func label(_ value: String) -> String {
         switch value {
         case "": return "Inherit"
         case "read-only", ":read-only": return "Read only"
         case "workspace-write", ":workspace": return "Workspace access"
-        case "danger-full-access", ":danger-full-access": return "Full access"
+        case "danger-full-access", ":danger-full-access": return "Full access (no sandbox)"
         case "on-request": return "Ask when needed"
         case "never": return "Never ask"
         case "user", "manual": return "Manual"
         case "auto_review": return "Approve for me"
         case "acceptEdits": return "Accept edits"
         case "dontAsk": return "Don't ask · Deny unapproved actions"
-        case "bypassPermissions": return "Bypass permissions"
+        case "bypassPermissions": return "Bypass permissions (no prompts)"
         case "auto": return "Auto"
         case "plan": return "Plan"
         default: return value
@@ -97,6 +116,15 @@ struct SessionPermissionGrant: Codable, Equatable {
 }
 
 extension CampStore {
+    /// A local chat without project tools: it can read and reply but can't
+    /// edit files or run commands until Permissions allows more.
+    func chatOnly(_ s: CampSession) -> Bool {
+        !s.isCloud && !s.isPlan && s.provider != "Planning" && activityFor(s) == nil && sessionPermissions.grants[s.id] == nil
+    }
+    func openPermissions(_ s: CampSession, allowingEdits: Bool = false) {
+        permissionPreset = allowingEdits ? PermissionSettings.allowEdits(for: s.provider) : nil
+        permissionSheet = s
+    }
     func permissionSettings(_ s: CampSession) -> PermissionSettings {
         sessionPermissions.grants[s.id]?.settings ?? planning.ticket(s.id)?.implementation?.executor.permissions ?? PermissionSettings()
     }
@@ -173,8 +201,9 @@ struct PermissionFields: View {
                     ForEach(catalog.modes, id: \.self) { Text(PermissionSettings.label($0)).tag($0) }
                 }
             }
+            ForEach(selection.warnings, id: \.self) { CampErrorText($0, size: 11) }
             if !accepted {
-                Text("Unavailable selection · \(selection.summary)").font(.caption).foregroundStyle(.red)
+                CampErrorText("Unavailable selection · \(selection.summary)", size: 11)
             }
             Text(catalog.note).font(.caption).foregroundStyle(campMuted)
         }
@@ -189,6 +218,7 @@ struct SessionPermissionsView: View {
     @State private var catalog: PermissionCatalog?
     @State private var busy = false
     @State private var error = ""
+    @State private var confirmDanger = false
     var implementation: Bool { store.planning.ticket(session.id)?.implementation != nil }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -201,25 +231,41 @@ struct SessionPermissionsView: View {
                 Text("Current turn · \(run.effectivePermissions.isEmpty ? "Starting" : run.effectivePermissions)").font(.caption).foregroundStyle(campMuted)
                 Text("Your change applies to the next Camp turn").font(.caption).foregroundStyle(campMuted)
             }
-            Text(preview ? "Chat preview keeps project tools disabled" : "Project tools will use these permissions in this profile and working folder. Required approvals and questions appear in chat.").font(.system(size: 12)).foregroundStyle(campMuted)
-            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+            Text(preview ? "Chat only keeps file edits and commands turned off" : "Project tools will use these permissions in this profile and working folder. Required approvals and questions appear in chat.").font(.system(size: 12)).foregroundStyle(campMuted)
+            if !error.isEmpty { CampErrorText(error, size: 11).textSelection(.enabled) }
             HStack {
                 Spacer()
                 Button("Cancel") { store.permissionSheet = nil }
-                Button(preview ? "Use chat preview" : "Apply to next turn") {
-                    busy = true
-                    Task {
-                        do { try await store.applyPermissions(selection, session: session, preview: preview); store.permissionSheet = nil }
-                        catch { self.error = error.localizedDescription }
-                        busy = false
-                    }
+                Button(preview ? "Use chat only" : "Apply to next turn") {
+                    if !preview && !selection.warnings.isEmpty { confirmDanger = true } else { apply() }
                 }.buttonStyle(.borderedProminent).tint(campGreen).disabled(busy || (!preview && !(catalog.map { PermissionFields.accepts($0, selection, providerProfile: session.backend != nil) } ?? false)))
             }
         }.padding(24).frame(width: 480).background(campCream).foregroundStyle(campInk).tint(campGreen).disabled(busy)
+        .confirmationDialog("Let \(session.provider) work with fewer safeguards?", isPresented: $confirmDanger, titleVisibility: .visible) {
+            Button(selection.dangerAction, role: .destructive) { apply() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text((selection.warnings + ["Starts with the next Camp turn in \(session.title)"]).joined(separator: "\n"))
+        }
         .task {
             selection = store.permissionSettings(session)
             preview = !implementation && store.sessionPermissions.grants[session.id] == nil
-            do { catalog = try await store.permissionCatalog(session) } catch { self.error = error.localizedDescription }
+            // "Allow edits" opens with project tools on and its preset chosen.
+            let preset = store.permissionPreset; store.permissionPreset = nil
+            if preset != nil && !implementation { preview = false }
+            do {
+                let value = try await store.permissionCatalog(session)
+                catalog = value
+                if let preset, PermissionFields.accepts(value, preset, providerProfile: session.backend != nil) { selection = preset }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+    private func apply() {
+        busy = true
+        Task {
+            do { try await store.applyPermissions(selection, session: session, preview: preview); store.permissionSheet = nil }
+            catch { self.error = error.localizedDescription }
+            busy = false
         }
     }
 }

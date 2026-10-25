@@ -31,7 +31,7 @@ struct ReturnTransferView: View {
                 Text("Keep this ticket, its main chat and its sub-agents").font(.system(size:12))
                 content
                 if !transfer.error.isEmpty {
-                    Text(transfer.error).font(.caption).foregroundStyle(.orange)
+                    CampErrorText(transfer.error, size: 11)
                     Button { transfer.retry() } label: { Label("Retry",systemImage:"arrow.clockwise") }.disabled(transfer.working)
                 }
                 if !["none","complete","cancelled"].contains(transfer.phase) {

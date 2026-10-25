@@ -78,7 +78,7 @@ struct SharedExecutionSetupView: View {
                             }
                             if !target.available { Text("This executor is not currently available").font(.caption).foregroundStyle(campMuted) }
                         } else if review.targetError.isEmpty { ProgressView().controlSize(.small) }
-                        if !review.targetError.isEmpty { Text(review.targetError).font(.caption).foregroundStyle(.orange) }
+                        if !review.targetError.isEmpty { CampErrorText(review.targetError, size: 11) }
                         Button("Review implementation") {
                             perform { try await review.prepare(source: source, model: model, tuning: tuning, permissions: permissions) }
                         }.buttonStyle(.borderedProminent).tint(campGreen)
@@ -88,7 +88,7 @@ struct SharedExecutionSetupView: View {
                 } else { Text("The plan's creator chooses an executor, then its owner approves").font(.system(size: 12)).foregroundStyle(campMuted) }
                 if pending { ProgressView().controlSize(.small) }
                 if planning.pending(plan.id) { Text("Waiting to sync · The same request is retained across reconnects").font(.caption).foregroundStyle(campMuted) }
-                ForEach(Array(Set([error, review.error, planning.error].filter { !$0.isEmpty })).sorted(), id: \.self) { Text($0).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
+                ForEach(Array(Set([error, review.error, planning.error].filter { !$0.isEmpty })).sorted(), id: \.self) { CampErrorText($0, size: 11).textSelection(.enabled) }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(.white).clipShape(RoundedRectangle(cornerRadius: 10))
         }.task(id: targetKey) {
             catalog = nil

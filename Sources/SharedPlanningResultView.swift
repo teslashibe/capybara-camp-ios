@@ -46,7 +46,7 @@ struct SharedPlanningResultView: View {
                         if ["running", "paused", "needs_review"].contains(result.version.state) { Button("Cancel", role: .destructive) { Task { await store.sharedPlanning.act("cancel", on: result) } } }
                     }
                 }.disabled(store.sharedPlanning.pending(result.id))
-                if !store.sharedPlanning.error.isEmpty { Text(store.sharedPlanning.error).font(.caption).foregroundStyle(.orange) }
+                if !store.sharedPlanning.error.isEmpty { CampErrorText(store.sharedPlanning.error, size: 11) }
             }.padding(22).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

@@ -20,6 +20,13 @@ struct CampNotice: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+struct NotificationOpenProblem: Equatable {
+    let id: String
+    let message: String
+    // False when the notice is fine but belongs to a Camp that isn't connected.
+    let removable: Bool
+}
+
 struct CampNoticePreferences: Codable, Equatable {
     var desktop = false
     var titles = false
@@ -324,6 +331,19 @@ extension NoticeDelivery { func updateBadge(_ count: Int) async {} }
         for index in next.entries.indices where ids.contains(next.entries[index].id) { next.entries[index].read = true }
         if persist(next) { delivery.remove(Array(ids)); dismissToast() }
     }
+    // Removes one notice, for example one whose result is gone.
+    func remove(_ id: String) async {
+        let originalScope = scope
+        guard let notice = archive.entries.first(where: { $0.id == id }) else { return }
+        if let scope = notice.scope, let remote = notice.cloudID {
+            do { guard let cloudAction else { return }; try await cloudAction(scope, [remote], "archive") }
+            catch { self.error = "Could not queue the shared inbox change"; return }
+        }
+        guard scope == originalScope else { return }
+        var next = archive
+        next.entries.removeAll { $0.id == id }
+        if persist(next) { delivery.remove([id]); if toast?.id == id { dismissToast() } }
+    }
     func clearRead() async {
         let originalScope = scope
         let ids = Set(visible.filter(\.read).map(\.id)); var next = archive
@@ -386,11 +406,12 @@ extension CampStore {
     func openPendingNotification() async {
         guard !openingNotification, let id = notifications.pendingOpen else { return }
         openingNotification = true; defer { openingNotification = false }
+        notificationProblem = nil
         guard let notice = notifications.entries.first(where: { $0.id == id }) else { notifications.pendingOpen = nil; return }
         if let scope = notice.scope {
             guard scope == cloud.scope else {
                 if !cloudRestoreFinished { return }
-                notifications.pendingOpen = nil; banner = "Connect to the Camp that owns this notification"; return
+                notifications.pendingOpen = nil; reportNotificationProblem(id, "Connect to the Camp that owns this notification", removable: false); return
             }
             if notice.cloudPlanID != nil && !sharedPlanning.ready { return }
             guard let client = cloud.client, let credential = cloud.credential else { return }
@@ -417,13 +438,13 @@ extension CampStore {
                 guard cloud.scope == scope, notifications.pendingOpen == id else { return }
             } catch {
                 notifications.pendingOpen = nil
-                banner = "This result is unavailable or no longer shared with you"
+                reportNotificationProblem(id, "This result is unavailable or no longer shared with you", removable: true)
                 return
             }
         }
         guard let session = sessions.first(where: { $0.id == notice.sessionID }) else {
             if notice.scope == nil && !hasImportedSessions { return }
-            notifications.pendingOpen = nil; banner = "This session is no longer available"; return
+            notifications.pendingOpen = nil; reportNotificationProblem(id, "This session is no longer available", removable: true); return
         }
         notificationSheet = false; open(session)
         if notice.kind == "plan", let version = notice.planVersion {
@@ -433,6 +454,18 @@ extension CampStore {
         await notifications.markRead(id); notifications.pendingOpen = nil
         AppDelegate.reopen?()
         NSApp?.activate(ignoringOtherApps: true)
+    }
+    // Say why a notice didn't open where it was clicked: in the drawer when it
+    // is open, otherwise in the banner, with a way to drop a stale notice.
+    private func reportNotificationProblem(_ id: String, _ message: String, removable: Bool) {
+        if notificationSheet { notificationProblem = NotificationOpenProblem(id: id, message: message, removable: removable); return }
+        banner = message
+        if removable {
+            bannerAction = CampBannerAction(message: message, title: "Remove notification") { [weak self] in
+                guard let self else { return }
+                self.banner = ""; Task { await self.notifications.remove(id) }
+            }
+        }
     }
 }
 
@@ -522,6 +555,22 @@ struct CampNotificationsView: View {
                     .buttonStyle(.plain).campFocusable().help("Notification settings").accessibilityLabel("Notification settings")
                     .onKeyPress(keys: [.space, .return]) { _ in settings = true; return .handled }
             }
+            if let problem = store.notificationProblem {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    CampErrorText(problem.message, size: 12)
+                    Spacer(minLength: 8)
+                    if problem.removable {
+                        Button("Remove from list") {
+                            Task {
+                                await notices.remove(problem.id)
+                                if !notices.entries.contains(where: { $0.id == problem.id }) { store.notificationProblem = nil }
+                            }
+                        }.controlSize(.small)
+                    }
+                    Button { store.notificationProblem = nil } label: { Image(systemName: "xmark").frame(width: 24, height: 24).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).campFocusable().help("Dismiss message").accessibilityLabel("Dismiss message")
+                }.padding(.leading, 10).padding(.trailing, 4).padding(.vertical, 4).background(Color(hex: 0xF5E7D4), in: RoundedRectangle(cornerRadius: 8))
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if values.isEmpty {
@@ -607,7 +656,7 @@ private struct CampNotificationSettings: View {
             }
             Text("Every completion stays in Notifications, even with banners turned off").font(.system(size: 11)).foregroundStyle(campMuted)
             if !notices.error.isEmpty {
-                Text(notices.error).font(.system(size: 11)).foregroundStyle(.orange)
+                CampErrorText(notices.error, size: 11)
                 Button("Open System Settings") { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Settings.app")) }
             }
             HStack { Button("Back", action: close); Spacer() }

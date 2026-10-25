@@ -5,13 +5,47 @@ private struct NoPromotionWork: CampPublishingTransport {
 }
 
 @main struct CampStateTests {
+    // WCAG 2 contrast ratio between two sRGB hex colours.
+    static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        func linear(_ hex: UInt32, _ shift: UInt32) -> Double {
+            let value = Double((hex >> shift) & 255) / 255
+            return value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        func luminance(_ hex: UInt32) -> Double {
+            let red: Double = 0.2126 * linear(hex, 16)
+            let green: Double = 0.7152 * linear(hex, 8)
+            let blue: Double = 0.0722 * linear(hex, 0)
+            return red + green + blue
+        }
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+    static func blend(_ top: UInt32, _ opacity: Double, over base: UInt32) -> UInt32 {
+        var result: UInt32 = 0
+        for shift: UInt32 in [16, 8, 0] {
+            let upper: Double = Double((top >> shift) & 255) * opacity
+            let lower: Double = Double((base >> shift) & 255) * (1 - opacity)
+            result |= UInt32((upper + lower).rounded()) << shift
+        }
+        return result
+    }
     @MainActor static func main() async throws {
+        // Muted and warning text must stay readable on every surface they sit on,
+        // including the green-tinted selected rows in the sidebar.
+        let surfaces: [UInt32] = [CampPalette.cream, 0xFFFFFF, CampPalette.sidebar, 0xF5E7D4, 0xE4E3DE, 0xDFE5D8,
+            blend(CampPalette.green, 0.10, over: CampPalette.sidebar), blend(CampPalette.green, 0.10, over: CampPalette.cream)]
+        for text in [CampPalette.muted, CampPalette.warning] {
+            for surface in surfaces { precondition(contrast(text, surface) >= 4.5, String(format: "%06X on %06X is %.2f:1", text, surface, contrast(text, surface))) }
+        }
         do { _ = try Bridge.process("unsupported-fixture-action"); preconditionFailure("Unsupported helper action accepted") }
         catch { precondition(error.localizedDescription.contains("Unsupported local session action")) }
         // Test executables have no app bundle. Missing bundled helpers must
         // fail explicitly without probing for an alternate language runtime.
         do { _ = try Bridge.process("conversation"); preconditionFailure("Missing bundled helper accepted") }
         catch { precondition(error.localizedDescription.contains("bundled Go session helper is missing")) }
+        // Raw states never reach the screen as codes.
+        precondition(campStateLabel("unknown") == "Status unavailable" && campStateLabel("needs_review") == "Needs review")
+        precondition(campStateLabel("claimed") == "Picked up" && campStateLabel("completed") == "Completed" && campStateLabel("new_provider-state") == "New provider state")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = CampStore(stateDirectory: root)
@@ -29,6 +63,16 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(store.filtered.map(\.id) == [a.id])
         store.sourceFilter = "all"; store.search = "APPLE"
         precondition(store.filtered.map(\.id) == [a.id])
+        // Sidebar filters show the board they narrow; Clear filters resets every one.
+        store.view = "Chat"; store.showBoard(project: "inbox")
+        precondition(store.view == "Board" && store.projectFilter == "inbox" && store.filtersActive)
+        store.clearFilters()
+        precondition(!store.filtersActive && store.search.isEmpty && store.projectFilter == "all" && store.filtered.count == 2)
+        store.search = "APPLE"
+        let projects = (1...5).map { CampProject(id: "p\($0)", name: "Project \($0)") } + [CampProject(id: "old", name: "Old", archived: true)]
+        precondition(ProjectSidebar.shown(projects, prefix: "local:", selected: "all", all: false).map(\.id) == ["p1", "p2", "p3"])
+        precondition(ProjectSidebar.shown(projects, prefix: "local:", selected: "all", all: true).map(\.id) == ["p1", "p2", "p3", "p4", "p5"])
+        precondition(ProjectSidebar.shown(projects, prefix: "local:", selected: "local:p5", all: false).map(\.id) == ["p1", "p2", "p3", "p5"])
         store.search = "work"
         precondition(store.filtered.map(\.id) == [b.id])
         precondition(store.stage(a) == .ready && store.stage(b) == .done)
@@ -43,7 +87,9 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(attributes[.posixPermissions] as? Int == 0o600)
         store.move("untrusted-drop", .attention)
         precondition(store.stages["untrusted-drop"] == nil)
+        precondition(Stage.manual == [.ready, .done] && store.canMoveStage(a))
         store.conversations[a.id] = LocalConversation(session: a, history: [], prompt: "fixture")
+        precondition(!store.canMoveStage(a), "A running turn owns its card's column")
         precondition(store.sessionCount("active") == 1)
         precondition(store.stage(a) == .progress)
         store.move(a.id, .ready)
@@ -112,6 +158,20 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(CampStore(stateDirectory: root).queued(a)[0].state == "needsReview")
         let queuePermissions = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent("queued-prompts.json").path)
         precondition(queuePermissions[.posixPermissions] as? Int == 0o600)
+        // Banners are errors unless marked otherwise; a missing project folder offers Finder.
+        store.banner = "Something failed"
+        precondition(store.bannerTone == .error)
+        store.showBanner("Saved to Camp", tone: .success)
+        precondition(store.bannerTone == .success && store.banner == "Saved to Camp")
+        store.banner = "Another failure"
+        precondition(store.bannerTone == .error)
+        let moved = CampSession(id: "moved", sessionID: "m", provider: "Codex", sourceID: a.sourceID, sourceLabel: a.sourceLabel, root: "/tmp", title: "Moved", cwd: root.path + "/gone/deeper", updated: 1, path: "", accountID: "", archived: false)
+        let missing = "Restore the project folder \(moved.cwd) before resuming this session"
+        store.banner = missing; store.offerMissingFolder(moved, message: missing)
+        precondition(store.bannerAction?.message == missing && store.bannerAction?.title == "Show in Finder")
+        store.bannerAction = nil; store.offerMissingFolder(a, message: "Restore the selected profile before resuming this session")
+        precondition(store.bannerAction == nil)
+        store.banner = ""
         let sync = CampStore(stateDirectory: root.appendingPathComponent("sync"))
         sync.sessions = [a, b]; sync.selectedID = a.id; sync.draft = "Keep my unsent words"
         sync.search = "apple"; sync.sourceFilter = "Codex"; sync.view = "Chat"
@@ -130,9 +190,11 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(sync.messages.count == 1 && sync.draft == "Keep my unsent words")
         sync.applyImport(ImportResult(sessions: [], sources: [], errors: ["Profile unavailable"], failedRoots: ["/tmp"]))
         precondition(sync.sessions.count == 2 && sync.importError == "Profile unavailable")
+        precondition(sync.localHealth == LocalSyncHealth(state: .problem, title: "Local sync needs attention", detail: "Profile unavailable"))
         sync.selectedID = nil
         sync.applyImport(ImportResult(sessions: [b], sources: [], errors: []))
         precondition(sync.sessions == [b] && sync.selectedID == b.id && sync.importError.isEmpty)
+        precondition(sync.localHealth.state == .ok && sync.localHealth.title == "Local on this Mac")
         let log = root.appendingPathComponent("live.jsonl")
         try Data("first\n".utf8).write(to: log)
         let watcher = TranscriptWatch()

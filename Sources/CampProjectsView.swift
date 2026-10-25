@@ -24,6 +24,8 @@ struct ProjectSidebar: View {
     @ObservedObject var store: CampStore
     @ObservedObject var local: LocalProjects
     @ObservedObject var cloud: CampConnection
+    @State private var allLocal = false
+    @State private var allCloud = false
     var body: some View {
         VStack(alignment:.leading,spacing:5) {
             HStack {
@@ -33,17 +35,29 @@ struct ProjectSidebar: View {
             }
             entry("All projects",key:"all",icon:"square.stack")
             entry("Inbox",key:"inbox",icon:"tray")
-            ForEach(shown(local.projects,prefix:"local:")) { project in entry(project.name+(project.isArchived ? " · Archived":""),key:"local:"+project.id,icon:project.isArchived ? "archivebox":"folder") }
-            ForEach(shown(cloud.projects,prefix:"cloud:")) { project in entry(project.name+(project.isArchived ? " · Archived":""),key:"cloud:"+project.id,icon:project.isArchived ? "archivebox":"person.2") }
+            ForEach(Self.shown(local.projects,prefix:"local:",selected:store.projectFilter,all:allLocal)) { project in entry(project.name+(project.isArchived ? " · Archived":""),key:"local:"+project.id,icon:project.isArchived ? "archivebox":"folder") }
+            showAll(local.projects,expanded:$allLocal)
+            ForEach(Self.shown(cloud.projects,prefix:"cloud:",selected:store.projectFilter,all:allCloud)) { project in entry(project.name+(project.isArchived ? " · Archived":""),key:"cloud:"+project.id,icon:project.isArchived ? "archivebox":"person.2") }
+            showAll(cloud.projects,expanded:$allCloud)
         }
     }
-    private func shown(_ projects:[CampProject],prefix:String)->[CampProject] {
-        var result=Array(projects.filter { !$0.isArchived && !$0.isInbox }.prefix(3))
-        if let selected=projects.first(where:{prefix+$0.id==store.projectFilter}),!result.contains(where:{$0.id==selected.id}) { result.append(selected) }
+    // The first three active projects per scope, all of them once expanded,
+    // plus the selected one so a chosen filter never disappears.
+    static func shown(_ projects:[CampProject],prefix:String,selected:String,all:Bool)->[CampProject] {
+        let active=projects.filter { !$0.isArchived && !$0.isInbox }
+        var result=all ? active : Array(active.prefix(3))
+        if let current=projects.first(where:{prefix+$0.id==selected}),!result.contains(where:{$0.id==current.id}) { result.append(current) }
         return result
     }
+    @ViewBuilder private func showAll(_ projects:[CampProject],expanded:Binding<Bool>) -> some View {
+        let count=projects.filter { !$0.isArchived && !$0.isInbox }.count
+        if count > 3 {
+            Button(expanded.wrappedValue ? "Show fewer" : "Show all (\(count))") { expanded.wrappedValue.toggle() }
+                .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(campGreen).padding(.leading, 6).frame(minHeight: 24)
+        }
+    }
     private func entry(_ title:String,key:String,icon:String) -> some View {
-        Button { store.projectFilter=key } label: {
+        Button { store.showBoard(project: key) } label: {
             Label(title,systemImage:icon).font(.system(size:11)).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).padding(6)
                 .background(store.projectFilter==key ? campGreen.opacity(0.1):.clear).clipShape(RoundedRectangle(cornerRadius:6))
                 .contentShape(Rectangle())
@@ -98,8 +112,8 @@ struct CampProjectsView: View {
                     }
                 }.disabled(working || project?.isInbox==true || (shared && !store.canManageSharedProjects))
             }
-            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange) }
-            else if !shared && !local.error.isEmpty { Text(local.error).font(.caption).foregroundStyle(.orange) }
+            if !error.isEmpty { CampErrorText(error, size: 11) }
+            else if !shared && !local.error.isEmpty { CampErrorText(local.error, size: 11) }
             if shared && !pending.isEmpty {
                 Divider()
                 ForEach(Array(pending.prefix(8))) { item in

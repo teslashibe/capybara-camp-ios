@@ -51,7 +51,7 @@ struct CampProviderAccountsView: View {
                 }
                 if accounts.working { ProgressView().controlSize(.small).accessibilityLabel("Updating cloud account") }
                 if !accounts.error.isEmpty {
-                    Label(accounts.error, systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(.orange).textSelection(.enabled)
+                    CampErrorText(accounts.error, size: 12).textSelection(.enabled)
                 }
             }
         }.textFieldStyle(.roundedBorder)

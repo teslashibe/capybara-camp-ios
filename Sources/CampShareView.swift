@@ -40,7 +40,7 @@ struct CampShareView: View {
                     Text("Moves execution here after active or uncertain work has been resolved on the previous device").font(.system(size: 11)).foregroundStyle(campMuted)
                 }
             }
-            if !error.isEmpty { Text(error).font(.system(size: 12)).foregroundStyle(Color.orange) }
+            if !error.isEmpty { CampErrorText(error, size: 12) }
             HStack {
                 if existing?.shared == true { Button("Stop sharing", role: .destructive) { save(shared: false) }.disabled(working) }
                 Spacer()

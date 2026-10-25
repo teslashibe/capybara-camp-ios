@@ -57,6 +57,38 @@ private struct CampFocusOutline: View {
     }
 }
 
+/// An error or warning line: Camp's warning colour plus an icon, so colour is
+/// never the only sign that something needs attention. Without a size it
+/// takes the surrounding font.
+struct CampErrorText: View {
+    let message: String
+    var size: CGFloat?
+    init(_ message: String, size: CGFloat? = nil) { self.message = message; self.size = size }
+    var body: some View {
+        let line = HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+            Text(message).fixedSize(horizontal: false, vertical: true)
+        }.foregroundStyle(campWarning).accessibilityElement(children: .combine)
+        if let size { line.font(.system(size: size)) } else { line }
+    }
+}
+
+/// A provider, helper or Camp state as a plain sentence-case label, so raw
+/// values such as "unknown" or "needs_review" never reach the screen.
+func campStateLabel(_ value: String) -> String {
+    switch value {
+    case "", "unknown", "outcome_unknown": return "Status unavailable"
+    case "running", "started": return "Running"
+    case "waiting", "pending_approval": return "Waiting for approval"
+    case "needs_review", "needsReview": return "Needs review"
+    case "cancel_requested": return "Stopping"
+    case "claimed": return "Picked up"
+    default:
+        let words = value.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").lowercased()
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+}
+
 struct CampIconLabel: View {
     let symbol: String
     var body: some View {
@@ -106,7 +138,7 @@ struct CampTaskCard<Heading: View, Models: View, Status: View, Actions: View>: V
         VStack(alignment: .leading, spacing: 6) {
             heading.frame(height: 28)
             Button { store.open(session) } label: {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(session.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
                         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .topLeading).frame(height: 32, alignment: .top)
                     Label(store.projectSummary(session), systemImage: "folder").font(.system(size: 10)).foregroundStyle(campMuted)
@@ -114,7 +146,7 @@ struct CampTaskCard<Heading: View, Models: View, Status: View, Actions: View>: V
                     // A provider profile's name is already on the card's provider row.
                     HStack { Text(session.backend != nil && session.sourceLabel == session.displayProvider ? "" : session.sourceLabel).lineLimit(1); Spacer(minLength: 4)
                         Text(Date(timeIntervalSince1970: session.updated), style: .relative).lineLimit(1)
-                    }.font(.system(size: 9)).foregroundStyle(campMuted).frame(height: 12)
+                    }.font(.system(size: 10)).foregroundStyle(campMuted).frame(height: 13)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).frame(height: 67)
             Rectangle().fill(Color(hex: 0xECECE7)).frame(height: 1)
@@ -359,26 +391,58 @@ struct PlanningStageBar: View {
     }
 }
 
+private struct CampTranscriptFrame: PreferenceKey {
+    static let defaultValue = CGRect.zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
 // A fixed content width makes narrow planning columns wrap their transcripts
 // instead of allowing text to draw over the adjacent provider's conversation.
+// With `pinned`, the viewport reports whether the reader is at the end: new
+// content at the bottom keeps it pinned, scrolling up releases it, and size
+// changes only follow the bottom while it is pinned.
 struct CampTranscriptViewport<Content: View>: View {
     let padding: CGFloat
+    let pinned: Binding<Bool>?
     let followBottom: () -> Void
     let content: Content
-    init(padding: CGFloat = 14, followBottom: @escaping () -> Void = {}, @ViewBuilder content: () -> Content) {
-        self.padding = padding; self.followBottom = followBottom; self.content = content()
+    @State private var lastTop: CGFloat?
+    init(padding: CGFloat = 14, pinned: Binding<Bool>? = nil, followBottom: @escaping () -> Void = {}, @ViewBuilder content: () -> Content) {
+        self.padding = padding; self.pinned = pinned; self.followBottom = followBottom; self.content = content()
     }
     var body: some View {
         GeometryReader { viewport in
             ScrollView {
                 content.frame(width: max(0, viewport.size.width - padding * 2), alignment: .leading).padding(padding)
+                    .background {
+                        if pinned != nil { GeometryReader { frame in Color.clear.preference(key: CampTranscriptFrame.self, value: frame.frame(in: .named("campTranscript"))) } }
+                    }
             }.clipped()
+                .onPreferenceChange(CampTranscriptFrame.self) { frame in
+                    guard let pinned else { return }
+                    let atEnd = frame.maxY <= viewport.size.height + 40
+                    let scrolledUp = lastTop.map { frame.minY > $0 + 0.5 } ?? false
+                    lastTop = frame.minY
+                    let next = atEnd || (pinned.wrappedValue && !scrolledUp)
+                    if next != pinned.wrappedValue { pinned.wrappedValue = next }
+                }
+                // Re-pinned, for example by Jump to latest or a new session: measure afresh.
+                .onChange(of: pinned?.wrappedValue ?? true) { _, value in if value { lastTop = nil } }
                 .task(id: [viewport.size.width, viewport.size.height]) {
                     await Task.yield()
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, pinned?.wrappedValue ?? true else { return }
                     followBottom()
                 }
-        }
+        }.coordinateSpace(name: "campTranscript")
+    }
+}
+
+// Shown over a transcript while the reader has scrolled away from the end.
+struct CampJumpToLatest: View {
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { Label("Jump to latest", systemImage: "arrow.down").font(.system(size: 11)) }
+            .controlSize(.small).padding(12).help("Scroll to the newest message and keep following")
     }
 }
 

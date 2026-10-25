@@ -246,7 +246,7 @@ struct SharedPlanningWorkspace: View {
                             Button("Review current locations") { planning.reviewExecution(id) }
                         }.foregroundStyle(campMuted).disabled(planning.pending(id))
                     }
-                    if !planning.error.isEmpty { Text(planning.error).font(.caption).foregroundStyle(.orange) }
+                    if !planning.error.isEmpty { CampErrorText(planning.error, size: 11) }
                     HStack {
                         Text(planning.pending(id) ? "Waiting to sync" : "CLI token totals are reported when available; the turn limit is not a hard token or cost ceiling").font(.system(size: 10)).foregroundStyle(campMuted)
                         Spacer()

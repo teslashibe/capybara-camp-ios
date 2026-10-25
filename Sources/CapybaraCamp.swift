@@ -33,10 +33,19 @@ struct CampSource: Codable, Identifiable, Equatable {
     let count: Int
     var backend: ModelProviderBackend? = nil
 }
+// Errors keep the warm banner; successes and notices use Camp's green.
+enum CampBannerTone: Equatable { case success, info, error }
 struct CampBannerAction {
     let message: String
     let title: String
     let perform: () -> Void
+}
+// What the sidebar status card says about reading local profiles.
+struct LocalSyncHealth: Equatable {
+    enum State: Equatable { case ok, syncing, problem }
+    var state: State
+    var title: String
+    var detail: String
 }
 struct ImportResult: Codable { let sessions: [CampSession]; let sources: [CampSource]; let errors: [String]; var failedRoots: [String]? = nil }
 struct ChildSession: Codable, Identifiable, Equatable {
@@ -122,6 +131,8 @@ struct QueuedPrompt: Codable, Identifiable {
 struct Transcript: Codable { let messages: [Message]; let total: Int }
 enum Stage: String, CaseIterable, Codable {
     case ready = "Ready", progress = "In progress", attention = "Needs you", done = "Done"
+    // People choose Ready or Done; In progress and Needs you follow the session.
+    static let manual: [Stage] = [.ready, .done]
     var color: Color {
         switch self { case .ready: return Color(hex: 0x91856F); case .progress: return Color(hex: 0x62816B); case .attention: return Color(hex: 0xC18549); case .done: return Color(hex: 0x77969C) }
     }
@@ -149,12 +160,23 @@ enum CampError: LocalizedError {
     case message(String)
     var errorDescription: String? { if case .message(let value) = self { return value }; return nil }
 }
-let campCream = Color(hex: 0xF7F5EE)
-let campInk = Color(hex: 0x30392F)
-let campGreen = Color(hex: 0x4B6753)
-let campMuted = Color(hex: 0x85887D)
-// Warnings and errors: an orange dark enough to read on Camp's cream.
-let campWarning = Color(hex: 0xA34A12)
+// Camp's palette as hex so tests can check contrast. Muted and warning text
+// stay at WCAG AA (4.5:1) or better on cream, white, the sidebar and the
+// green-tinted selected rows.
+enum CampPalette {
+    static let cream: UInt32 = 0xF7F5EE
+    static let sidebar: UInt32 = 0xEFEEE6
+    static let ink: UInt32 = 0x30392F
+    static let green: UInt32 = 0x4B6753
+    static let muted: UInt32 = 0x5F6258
+    // Errors and warnings: a burnt orange dark enough for small text.
+    static let warning: UInt32 = 0x9A4A1F
+}
+let campCream = Color(hex: CampPalette.cream)
+let campInk = Color(hex: CampPalette.ink)
+let campGreen = Color(hex: CampPalette.green)
+let campMuted = Color(hex: CampPalette.muted)
+let campWarning = Color(hex: CampPalette.warning)
 extension Color {
     init(hex: UInt32) { self.init(red: Double((hex >> 16) & 255)/255, green: Double((hex >> 8) & 255)/255, blue: Double(hex & 255)/255) }
 }
@@ -255,6 +277,8 @@ final class TranscriptWatch {
     let planPromotion: CampPlanPromotion
     let modelProviders: ModelProviders
     @Published var notificationSheet = false
+    // Why the notification just clicked in the drawer could not open.
+    @Published var notificationProblem: NotificationOpenProblem?
     @Published var notificationPlanVersion: Int?
     @Published var notificationMessageID: String?
     @Published var sharedPlanResult: CloudPlanningResult?
@@ -322,7 +346,10 @@ final class TranscriptWatch {
         if controlsCloudTurn(selected), let head = cloud.live.head { return cloud.pendingControl(requestID:head.id,kind:"steer") }
         return conversation(selected)?.steering ?? false
     }
-    @Published var banner = ""
+    // A new message is an error unless showBanner gives it another tone.
+    @Published var banner = "" { didSet { if banner != oldValue { bannerTone = .error } } }
+    @Published private(set) var bannerTone = CampBannerTone.error
+    func showBanner(_ message: String, tone: CampBannerTone) { banner = message; bannerTone = tone }
     // Shown beside the banner while the banner still says this message.
     @Published var bannerAction: CampBannerAction?
     @Published var sourceSheet = false
@@ -332,6 +359,8 @@ final class TranscriptWatch {
     @Published var sourceError = ""
     @Published var projectSheet = false
     @Published var permissionSheet: CampSession?
+    // Settings the next Permissions sheet starts from, set by "Allow edits".
+    var permissionPreset: PermissionSettings?
     @Published var newSessionSheet: NewSessionDraft?
     @Published var newSessionStarting: String?
     @Published var newSessionError = ""
@@ -501,7 +530,7 @@ final class TranscriptWatch {
         planPromotion.completed = { [weak self] localID, remoteID in
             guard let self else { return }
             if self.selectedID == localID, let local = self.planning.ticket(localID), !self.isBusy(local.session) { self.openSharedPlan(remoteID) }
-            self.banner = "Saved to Camp"
+            self.showBanner("Saved to Camp", tone: .success)
         }
         sharing.localChildren = { [weak self] session in self?.activityFor(session)?.children ?? [] }
         projects.changed = { [weak self] in self?.projectsChanged() }
@@ -683,6 +712,20 @@ final class TranscriptWatch {
         for plan in planning.tickets { stages[plan.id] = plan.stage }
     }
     func projectsChanged() { filterRevision += 1; objectWillChange.send() }
+    var localHealth: LocalSyncHealth {
+        let problems = [importError, activityError].filter { !$0.isEmpty }.joined(separator: " · ")
+        if !problems.isEmpty { return LocalSyncHealth(state: .problem, title: "Local sync needs attention", detail: problems) }
+        if importing { return LocalSyncHealth(state: .syncing, title: "Syncing local sessions", detail: "Reading your Codex and Claude folders") }
+        return LocalSyncHealth(state: .ok, title: "Local on this Mac", detail: "Live transcript updates · New sessions every 30s")
+    }
+    // Sidebar filters and search narrow the board, so choosing one shows it.
+    func showBoard(source: String? = nil, project: String? = nil) {
+        if let source { sourceFilter = source }
+        if let project { projectFilter = project }
+        view = "Board"
+    }
+    var filtersActive: Bool { !search.isEmpty || sourceFilter != "all" || projectFilter != "all" }
+    func clearFilters() { search = ""; sourceFilter = "all"; projectFilter = "all" }
     var recentSessions: [CampSession] {
         if cachedRecentRevision == filterRevision && cachedRecentType == recentType { return cachedRecent }
         let type = recentType
@@ -951,7 +994,7 @@ final class TranscriptWatch {
                     guard childrenRequestID==requestID,subagentsParent?.id==s.id else{return}
                     guard result.valid(parent:remote.id) else{throw CampCloudError.invalidResponse}
                     children=result.displayChildren
-                    if result.cachedAt != nil {banner="Offline · Showing saved subagents"}
+                    if result.cachedAt != nil {showBanner("Offline · Showing saved subagents",tone:.info)}
                     else if banner=="Offline · Showing saved subagents" {banner=""}
                 } catch {if childrenRequestID==requestID{
                     if !childHistoryTransportUnavailable(error) {children=[];selectedChildID=nil}
@@ -972,6 +1015,8 @@ final class TranscriptWatch {
             } catch {if childrenRequestID==requestID{banner = error.localizedDescription}}
         }
     }
+    // A running turn owns the card's column until it finishes.
+    func canMoveStage(_ s: CampSession) -> Bool { !isBusy(s) }
     func move(_ id: String, _ stage: Stage) {
         guard let session = sessions.first(where: { $0.id == id }), !isBusy(session) else { return }
         if session.isPlan { planning.moveImplementation(id, stage: stage); return }
@@ -1288,7 +1333,11 @@ final class TranscriptWatch {
             }
             if let restored = run.takePendingSteer() { self.restoreDraft(restored, for: s.id) }
             let visible = self.selected.map { self.conversation($0)?.id == run.id } ?? false
-            if visible { self.messages = run.messages; self.banner = result.message }
+            if visible {
+                self.messages = run.messages
+                self.showBanner(result.message, tone: result.state == "cancelled" ? .info : .error)
+                self.offerMissingFolder(s, message: result.message)
+            }
             if let execution, !self.planning.finishImplementation(s.id, executionID: execution.id, attempt: attempt, messages: run.messages, result: result) {
                 self.banner = self.planning.error
             }
@@ -1324,10 +1373,20 @@ final class TranscriptWatch {
             if let execution { _ = planning.finishImplementation(s.id, executionID: execution.id, attempt: attempt, messages: [], result: ConversationResult(state: "failed", message: error.localizedDescription, accepted: false)) }
             pauseQueue(s.id, true)
             let composerSend = queuedID == nil && completion == nil
-            if selectedID == s.id { if composerSend { draft = prompt }; banner = error.localizedDescription } else if composerSend { drafts[s.id] = prompt }
+            if selectedID == s.id { if composerSend { draft = prompt }; banner = error.localizedDescription; offerMissingFolder(s, message: banner) } else if composerSend { drafts[s.id] = prompt }
             if let missing = error as? ModelProviderKeyMissing { showMissingKey(missing) }
             return false
         }
+    }
+    // The helper won't resume a session whose project folder moved or was
+    // deleted. Offer to show the closest folder that still exists, so the
+    // project can be put back where the session expects it.
+    func offerMissingFolder(_ s: CampSession, message: String) {
+        guard message.contains("project folder"), s.cwd.hasPrefix("/"), !FileManager.default.fileExists(atPath: s.cwd) else { return }
+        var parent = URL(fileURLWithPath: s.cwd).deletingLastPathComponent()
+        while parent.path != "/" && !FileManager.default.fileExists(atPath: parent.path) { parent.deleteLastPathComponent() }
+        let folder = parent.path
+        bannerAction = CampBannerAction(message: message, title: "Show in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder) }
     }
     func stop() {
         if let s = selected, controlsCloudTurn(s), let remote = cloudSessions[s.id], let head = cloud.live.head {
@@ -1454,14 +1513,7 @@ struct RootView: View {
             Rectangle().fill(campInk.opacity(0.08)).frame(width: 1)
             VStack(spacing: 0) {
                 header
-                if !store.banner.isEmpty {
-                    HStack(alignment: .top) {
-                        Image(systemName: "info.circle"); Text(store.banner).textSelection(.enabled); Spacer()
-                        if let action = store.bannerAction, action.message == store.banner { Button(action.title) { action.perform() }.controlSize(.small) }
-                        Button { store.banner = "" } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
-                    }
-                        .font(.system(size: 12)).padding(14).background(Color(hex: 0xF5E7D4))
-                }
+                if !store.banner.isEmpty { CampBanner(store: store) }
                 // Give every workspace the available content bounds. Intrinsic
                 // minimum-size probing must not expand nested planning panes.
                 GeometryReader { bounds in
@@ -1502,7 +1554,7 @@ struct RootView: View {
             if !store.notificationSheet { CampNotificationToast(store: store, notices: store.notifications).padding(.horizontal, 25).padding(.bottom, 43) }
         }
         .onChange(of: store.notificationSheet) { _, showing in
-            if showing { store.notifications.dismissToast() } else { notificationButtonFocused = true }
+            if showing { store.notifications.dismissToast() } else { store.notificationProblem = nil; notificationButtonFocused = true }
         }
         .onChange(of: store.view) { _, value in store.observeHistory(); if value == "Chat" { store.loadHistory() } }
         .sheet(isPresented: $store.sourceSheet) { SourcesView(store: store).campWindowBehavior() }
@@ -1548,7 +1600,7 @@ struct RootView: View {
                     } label: { CampIconLabel(symbol: "plus") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Add profile")
                 }
                 ForEach(store.sources) { source in
-                    Button { store.sourceFilter = source.id } label: {
+                    Button { store.showBoard(source: source.id) } label: {
                         HStack(alignment: .top, spacing: 7) {
                             // A model provider profile shows the Codex mark beside its own name.
                             if source.backend != nil { ProviderMark(provider: source.provider, size: 12, muted: true).padding(.top, 1) }
@@ -1568,14 +1620,25 @@ struct RootView: View {
             }
             }.frame(maxHeight:.infinity)
             VStack(alignment: .leading, spacing: 8) {
-                HStack { Circle().fill(campGreen).frame(width: 6, height: 6); Text("Local on this Mac").font(.system(size: 11, weight: .medium)) }
-                Text([store.importError, store.activityError].filter { !$0.isEmpty }.joined(separator: " · ").isEmpty ? "Live transcript updates · New sessions every 30s" : [store.importError, store.activityError].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+                let health = store.localHealth
+                HStack(spacing: 7) {
+                    if health.state == .syncing { ProgressView().controlSize(.mini).frame(width: 12, height: 12) }
+                    else { Circle().fill(health.state == .ok ? campGreen : campWarning).frame(width: 6, height: 6) }
+                    Text(health.title).font(.system(size: 11, weight: .medium))
+                }
+                if health.state == .problem {
+                    CampErrorText(health.detail, size: 11).lineLimit(4).textSelection(.enabled).help(health.detail)
+                    Button("Retry") { store.refresh() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(campGreen)
+                } else {
+                    Text(health.detail).font(.system(size: 11)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+                }
+                CampConnectionStatusRow(cloud: store.cloud) { showCamp = true }
                 Button("Manage sources") { store.sourceSheet = true }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(campGreen)
             }.padding(14).background(.white.opacity(0.65)).clipShape(RoundedRectangle(cornerRadius: 12))
-        }.padding(22).frame(width: 224).frame(maxHeight: .infinity).background(Color(hex: 0xEFEEE6))
+        }.padding(22).frame(width: 224).frame(maxHeight: .infinity).background(Color(hex: CampPalette.sidebar))
     }
     func sourceButton(_ title: String, id: String, icon: String, count: Int) -> some View {
-        Button { store.sourceFilter = id } label: {
+        Button { store.showBoard(source: id) } label: {
             HStack {
                 if id == "Codex" || id == "Claude" { ProviderMark(provider: id, size: 18) }
                 else { Image(systemName: icon).frame(width: 18) }
@@ -1611,6 +1674,8 @@ struct RootView: View {
                 }
                 Spacer()
                 HStack { Image(systemName: "magnifyingglass"); TextField("Find a session or project", text: $store.search).textFieldStyle(.plain) }.font(.system(size: 12)).foregroundStyle(campMuted).padding(9).frame(width: 255).background(.white.opacity(0.8)).clipShape(RoundedRectangle(cornerRadius: 8))
+                    // Results appear on the board, so searching from a chat opens it.
+                    .onChange(of: store.search) { _, value in if !value.isEmpty && store.view != "Board" { store.view = "Board" } }
             }
         }.padding(25)
     }
@@ -1618,11 +1683,51 @@ struct RootView: View {
         store.view == "Board" ? "Your Camp for big ideas" : store.selectedChild?.name ?? store.sharedPlanResult?.title ?? store.selected?.title ?? "Choose a session"
     }
     private var headerSubtitle: String {
+        if store.view == "Board" && store.filtersActive { return "\(store.filtered.count.formatted()) of \(store.visibleSessions.count.formatted()) sessions · Filtered" }
         if store.view == "Board" { return "\(store.filtered.count.formatted()) \(store.filtered.count == 1 ? "session" : "sessions") · Pick up where you left off" }
         if store.selectedChild != nil { return "Subagent of \(store.selected?.title ?? "")" }
         guard store.sharedPlanResult == nil else { return "Planning · Shared Camp" }
         guard let selected = store.selected else { return "" }
         return "\(selected.displayProvider) · \(store.projectSummary(selected))"
+    }
+}
+
+// The status card's Camp line: connected, working on it, or offline.
+struct CampConnectionStatusRow: View {
+    @ObservedObject var cloud: CampConnection
+    let open: () -> Void
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 7) {
+                Circle().fill(!cloud.error.isEmpty ? campWarning : cloud.status == "Connected to Camp" ? campGreen : campMuted).frame(width: 6, height: 6)
+                Text(cloud.signedIn ? cloud.status : "No Camp connected").font(.system(size: 11, weight: .medium)).lineLimit(1)
+            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(cloud.error.isEmpty ? "Open Camp settings" : cloud.error)
+    }
+}
+
+struct CampBanner: View {
+    @ObservedObject var store: CampStore
+    var body: some View {
+        let tone = store.bannerTone
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: tone == .success ? "checkmark.circle" : tone == .info ? "info.circle" : "exclamationmark.triangle")
+                .foregroundStyle(tone == .error ? campWarning : campGreen).accessibilityHidden(true)
+            Text(store.banner).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if let action = store.bannerAction, action.message == store.banner { Button(action.title) { action.perform() }.controlSize(.small) }
+            Button { store.banner = "" } label: { Image(systemName: "xmark").frame(width: 28, height: 28).contentShape(Rectangle()) }
+                .buttonStyle(.plain).campFocusable().help("Dismiss message").accessibilityLabel("Dismiss message")
+        }
+        .font(.system(size: 12)).padding(.horizontal, 14).padding(.vertical, 6)
+        .background(tone == .error ? Color(hex: 0xF5E7D4) : campGreen.opacity(0.10))
+        // Successes clear themselves; errors and notices wait to be dismissed.
+        .task(id: store.banner) {
+            guard store.bannerTone == .success else { return }
+            let message = store.banner
+            try? await Task.sleep(for: .seconds(4))
+            if store.banner == message && store.bannerTone == .success { store.banner = "" }
+        }
     }
 }
 
@@ -1634,7 +1739,18 @@ struct BoardView: View {
                 ForEach(Stage.allCases, id: \.self) { stage in BoardColumn(store: store, stage: stage) }
             }.padding(.horizontal, 25).padding(.bottom, 25)
         }
-        .overlay { if store.sessions.isEmpty { VStack(spacing: 14) { Mascot(size: 120); Text(store.importing ? "Gathering your sessions…" : "Your camp is ready").font(.title3); Text("Add a local Codex or Claude folder to get started").foregroundStyle(campMuted); Button("Add a source") { store.addSource() } } } }
+        .overlay {
+            if store.sessions.isEmpty { VStack(spacing: 14) { Mascot(size: 120); Text(store.importing ? "Gathering your sessions…" : "Your camp is ready").font(.title3); Text("Add a local Codex or Claude folder to get started").foregroundStyle(campMuted); Button("Add a source") { store.addSource() } } }
+            else if store.filtered.isEmpty {
+                // Sessions exist but the search or a sidebar filter hides them all.
+                VStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 22)).foregroundStyle(campMuted).accessibilityHidden(true)
+                    Text(store.search.isEmpty ? "No sessions match these filters" : "No sessions match “\(store.search)”").font(.system(size: 15, weight: .medium))
+                    Text("Clear the search and sidebar filters to see all sessions").font(.system(size: 12)).foregroundStyle(campMuted)
+                    Button("Clear filters") { store.clearFilters() }.padding(.top, 4)
+                }.padding(24).background(campCream, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
     }
 }
 struct BoardColumn: View {
@@ -1653,7 +1769,7 @@ struct BoardColumn: View {
                         else { SessionCard(store: store, session: s) }
                     }
                     if items.count > count { Button("Show 50 more") { count += 50 }.font(.system(size: 11)).padding(8) }
-                    if items.isEmpty { VStack(spacing: 10) { Image(systemName: stage == .done ? "leaf" : "tray"); Text("Room for another capybara").font(.system(size: 11)) }.foregroundStyle(campMuted).padding(.vertical, 35).frame(maxWidth: .infinity) }
+                    if items.isEmpty && !store.filtered.isEmpty { VStack(spacing: 10) { Image(systemName: stage == .done ? "leaf" : "tray"); Text("Room for another capybara").font(.system(size: 11)) }.foregroundStyle(campMuted).padding(.vertical, 35).frame(maxWidth: .infinity) }
                 }.padding(2)
             }
         }.padding(12).frame(width: 245).frame(maxHeight: .infinity).background(Color(hex: 0xEEEDE5).opacity(0.75)).clipShape(RoundedRectangle(cornerRadius: 14))
@@ -1668,7 +1784,7 @@ struct SessionCard: View {
     var statusText: String {
         if waiting { return session.isCloud && store.cloudSessions[session.id]?.ownerUserId != store.cloud.credential?.actor.userId ? "Waiting for the owner" : "Waiting for your approval" }
         guard let live else { return store.executionSession(session)?.executionLocation == "cloud" ? "Running in Cloud" : "Running in Camp" }
-        return live.state == "running" ? "Running in \(live.owner)" : live.state == "idle" ? "Open in \(live.owner)" : "\(live.owner) · \(live.state)"
+        return live.state == "running" ? "Running in \(live.owner)" : live.state == "idle" ? "Open in \(live.owner)" : "\(live.owner) · \(campStateLabel(live.state))"
     }
     var body: some View {
         CampTaskCard(store: store, session: session) {
@@ -1677,7 +1793,8 @@ struct SessionCard: View {
                 if session.isCloud && store.cloudSessions[session.id]?.shared == true { Image(systemName: "person.2").font(.system(size: 9)).foregroundStyle(campMuted).help("Shared Camp session") }
                 Spacer()
                 Menu {
-                    ForEach(Stage.allCases, id: \.self) { dest in Button("Move to \(dest.rawValue)") { store.move(session.id, dest) } }
+                    StageMoveItems(store: store, session: session)
+                    Divider()
                     ProjectAssignmentMenu(store:store,session:session)
                     if store.planning.ticket(session.id) != nil { Button("Save to Camp", systemImage: "icloud.and.arrow.up") { store.planPromotionSheet = session } }
                     if !session.isCloud && !session.isSharedPlan && session.provider != "Planning" { Button("Permissions…") { store.permissionSheet = session } }
@@ -1701,7 +1818,7 @@ struct SessionCard: View {
                     Text(store.stage(session).rawValue)
                 }
                 Spacer(minLength: 0)
-                if !store.queued(session).isEmpty { Text("\(store.queued(session).count) queued").font(.system(size: 9)).foregroundStyle(campMuted) }
+                if !store.queued(session).isEmpty { Text("\(store.queued(session).count) queued").font(.system(size: 10)).foregroundStyle(campMuted) }
             }
         } actions: {
             HStack { Button { store.open(session) } label: {
@@ -1710,7 +1827,25 @@ struct SessionCard: View {
                 ExecutionLocationButton(store:store,session:session)
             }
         }
-            .contextMenu { ForEach(Stage.allCases, id: \.self) { dest in Button("Move to \(dest.rawValue)") { store.move(session.id, dest) } } }
+            .contextMenu { StageMoveItems(store: store, session: session) }
+    }
+}
+
+// Stage choices for a session's menus: Ready and Done, the current one checked,
+// and no moves while a turn runs.
+struct StageMoveItems: View {
+    @ObservedObject var store: CampStore
+    let session: CampSession
+    var prefix = "Move to "
+    var body: some View {
+        let current = store.stage(session), locked = !store.canMoveStage(session)
+        ForEach(Stage.manual, id: \.self) { stage in
+            Button { store.move(session.id, stage) } label: {
+                if stage == current { Label(prefix + stage.rawValue, systemImage: "checkmark") } else { Text(prefix + stage.rawValue) }
+            }.disabled(locked || stage == current)
+        }
+        if locked { Text("Status updates automatically while a turn runs") }
+        else if !Stage.manual.contains(current) { Text("Now in \(current.rawValue)") }
     }
 }
 
@@ -1736,7 +1871,7 @@ struct RecentSessionsList: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(s.title).font(.system(size: 12, weight: .medium)).lineLimit(2)
                                 Text("\(Text(s.displayProvider).foregroundColor(ProviderMark.ink(s.provider)))\(Text(" · \(store.projectSummary(s))").foregroundColor(campMuted))")
-                                    .font(.system(size: 9)).lineLimit(1)
+                                    .font(.system(size: 10)).lineLimit(1)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 7).padding(.vertical, 8)
                             .background(store.selectedID == s.id ? Color(hex: 0xEEEEE7) : .clear).clipShape(RoundedRectangle(cornerRadius: 6))
@@ -1759,6 +1894,10 @@ struct ChatView: View {
     @State private var subagentsExpanded = true
     @State private var contextPicking = false
     @State private var contextQuery = ""
+    // Follow new messages only while the reader is at the end of the chat.
+    @State private var followLatest = true
+    // The first message shown before "Load earlier messages", kept in view.
+    @State private var earlierAnchor: String?
     var currentChild: ChildSession? { store.children.first { $0.id == pickedChild?.id } }
     var body: some View {
         GeometryReader { bounds in
@@ -1803,7 +1942,7 @@ struct ChatView: View {
                                             Text(child.phase.isEmpty ? child.workflow : child.phase).font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
                                         }
                                         Spacer(minLength: 0)
-                                        Text(child.status.capitalized).font(.system(size: 9)).foregroundStyle(campMuted).lineLimit(1)
+                                        Text(campStateLabel(child.status)).font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
                                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 5).padding(.vertical, 8)
                                         .background(pickedChild?.id == child.id ? Color(hex: 0xDFE5D8) : .clear).clipShape(RoundedRectangle(cornerRadius: 7))
                                         .contentShape(Rectangle())
@@ -1834,15 +1973,17 @@ struct ChatView: View {
                 } else if let s = store.selected {
                     chatHeader(s).padding(.horizontal, 22).padding(.vertical, 8)
                     if store.planning.ticket(s.id)?.implementation != nil { ImplementationStatusView(store: store, planning: store.planning, id: s.id) }
-                    if let live = store.activityFor(s) { Text("\(live.owner) · \(live.state) · Model choice applies to the next Camp reply").font(.system(size: 11)).foregroundStyle(campGreen).padding(.bottom, 8) }
-                    HStack { Text(s.sourceLabel).font(.system(size: 10, weight: .medium)); if !s.accountID.isEmpty { Text("· author \(s.accountID.prefix(8))").font(.system(size: 10)).foregroundStyle(campMuted) }; ExecutionLocationButton(store:store,session:s); Spacer(); Menu(store.stage(s).rawValue) { ForEach(Stage.allCases, id: \.self) { stage in Button(stage.rawValue) { store.move(s.id, stage) } } }.fixedSize() }.padding(.horizontal, 22).padding(.vertical, 10)
+                    if let live = store.activityFor(s) { Text("\(live.owner) · \(campStateLabel(live.state)) · Model choice applies to the next Camp reply").font(.system(size: 11)).foregroundStyle(campGreen).padding(.bottom, 8) }
+                    HStack { Text(s.sourceLabel).font(.system(size: 10, weight: .medium)); if !s.accountID.isEmpty { Text("· author \(s.accountID.prefix(8))").font(.system(size: 10)).foregroundStyle(campMuted) }; ExecutionLocationButton(store:store,session:s); Spacer(); Menu(store.stage(s).rawValue) { StageMoveItems(store: store, session: s, prefix: "") }.fixedSize().help("Board column").accessibilityLabel("Board column, \(store.stage(s).rawValue)") }.padding(.horizontal, 22).padding(.vertical, 10)
                     SessionContextChips(store: store, mentions: store.mentions, destination: s, transcriptStrip: true)
                       ScrollViewReader { proxy in
-                        CampTranscriptViewport(padding: 25, followBottom: { proxy.scrollTo("bottom", anchor: .bottom) }) {
+                        CampTranscriptViewport(padding: 25, pinned: $followLatest, followBottom: { proxy.scrollTo("bottom", anchor: .bottom) }) {
                             // Pages are bounded to 120 messages; measure their real heights so
                             // scrolling to the end cannot land in a lazy stack's estimated gap.
                             VStack(alignment: .leading, spacing: 22) {
-                                if s.isCloud ? store.remoteHasMore : store.historyTotal > store.messages.count { Button("Load earlier messages") { store.loadHistory(more: true) }.font(.caption) }
+                                if s.isCloud ? store.remoteHasMore : store.historyTotal > store.messages.count {
+                                    Button("Load earlier messages") { earlierAnchor = store.messages.first?.id; followLatest = false; store.loadHistory(more: true) }.font(.caption)
+                                }
                                 if store.loading { ProgressView().controlSize(.small) }
                                 ForEach(store.messages) { m in MessageView(message: m, provider: s.displayProvider, attachmentAccess: store.attachmentAccess(session: s, message: m)).equatable().id(m.id) }
                                 if let run = store.conversation(s) { MessageView(message: run.streamedMessage, provider: s.displayProvider) }
@@ -1851,12 +1992,23 @@ struct ChatView: View {
                             }
                         }
                         .onReceive(store.$messages) { new in
-                            let target = store.notificationMessageID.flatMap { id in new.contains(where: { $0.id == id }) ? id : nil } ?? "bottom"
-                            DispatchQueue.main.async { if store.selectedID == s.id { proxy.scrollTo(target, anchor: .bottom) } }
+                            // Older messages arrived above: stay on the message the reader was at.
+                            if let anchor = earlierAnchor, new.first?.id != anchor, new.contains(where: { $0.id == anchor }) {
+                                earlierAnchor = nil
+                                DispatchQueue.main.async { if store.selectedID == s.id { proxy.scrollTo(anchor, anchor: .top) } }
+                                return
+                            }
+                            let target = store.notificationMessageID.flatMap { id in new.contains(where: { $0.id == id }) ? id : nil }
+                            guard target != nil || followLatest else { return }
+                            DispatchQueue.main.async { if store.selectedID == s.id { proxy.scrollTo(target ?? "bottom", anchor: .bottom) } }
                         }
                         .onChange(of: store.notificationMessageID) { _, id in if let id, store.messages.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .bottom) } }
                         .onChange(of: store.liveText) { _, _ in
+                            guard followLatest else { return }
                             DispatchQueue.main.async { if store.selectedID == s.id { proxy.scrollTo("bottom", anchor: .bottom) } }
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            if !followLatest { CampJumpToLatest { followLatest = true; proxy.scrollTo("bottom", anchor: .bottom) } }
                         }
                         .onAppear { proxy.scrollTo("bottom", anchor: .bottom); if s.isCloud { store.loadHistory(silent: true) } }
                         .onDisappear { if s.isCloud { store.cloud.live.stop() } }
@@ -1868,16 +2020,32 @@ struct ChatView: View {
                         if let remote = store.cloudSessions[s.id] {
                             CloudControlQueueView(cloud:store.cloud,sessionID:remote.id) { text in store.restoreControlDraft(text,for:s.id) }
                         }
-                        TextEditor(text: $store.draft).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 64, maxHeight: 84).padding(8).background(.white).clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(campInk.opacity(0.13)))
-                        HStack(spacing: 10) {
-                            let chatOnly = !store.chatRunning(s) && !s.isCloud && store.activityFor(s) == nil && !s.isPlan && store.sessionPermissions.grants[s.id] == nil
-                            HStack(spacing: 0) {
-                                Text(store.chatRunning(s) ? "Steer now or queue for after this turn" : s.isCloud ? (store.executionSession(s)?.executionLocation == "cloud" ? "Saved to Camp · Runs in Cloud with the selected account" : "Saved to Camp · Runs on the session owner's Mac after approval") : store.activityFor(s) != nil ? "Open in \(s.provider) · Camp queue waits until it is closed" : chatOnly ? "\(store.credentialSummary(s)) · " : "\(store.credentialSummary(s)) · \(store.permissionSettings(s).summary)")
-                                // Chat only until Permissions allows more; the label opens it.
-                                if chatOnly {
-                                    Button("Chat only") { store.permissionSheet = s }.buttonStyle(.plain).foregroundStyle(campGreen).help("Open Permissions to let Codex edit files and run commands")
+                        if store.chatOnly(s) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "lock").foregroundStyle(campGreen).accessibilityHidden(true)
+                                Text("Chat only · \(s.displayProvider) can't edit files or run commands in this session").font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                Button("Allow edits…") { store.openPermissions(s, allowingEdits: true) }.controlSize(.small)
+                                    .help("Open Permissions with workspace access and approvals when needed")
+                            }.padding(.horizontal, 10).padding(.vertical, 6).background(campGreen.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        TextEditor(text: $store.draft).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 64, maxHeight: 84)
+                            .accessibilityLabel("Message \(s.displayProvider)").accessibilityHint(composerPrompt(s))
+                            .padding(8)
+                            .overlay(alignment: .topLeading) {
+                                if store.draft.isEmpty {
+                                    Text(composerPrompt(s)).font(.system(size: 13)).foregroundStyle(campMuted)
+                                        .padding(.horizontal, 13).padding(.vertical, 8).allowsHitTesting(false).accessibilityHidden(true)
                                 }
-                            }.font(.system(size: 10)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+                            }
+                            .background(.white).clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(campInk.opacity(0.13)))
+                        HStack(spacing: 10) {
+                            Text(store.chatRunning(s) ? "Steer now or queue for after this turn" : s.isCloud ? (store.executionSession(s)?.executionLocation == "cloud" ? "Saved to Camp · Runs in Cloud with the selected account" : "Saved to Camp · Runs on the session owner's Mac after approval") : store.activityFor(s) != nil ? "Open in \(s.provider) · Camp queue waits until it is closed" : store.chatOnly(s) ? store.credentialSummary(s) : "\(store.credentialSummary(s)) · \(store.permissionSettings(s).summary)")
+                                .font(.system(size: 11)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+                            // The helper takes prompts up to 64 KB; count down near the limit.
+                            let bytes = store.draft.utf8.count
+                            if bytes > 64 << 10 { CampErrorText("\(bytes >> 10) KB · Over the 64 KB limit", size: 11) }
+                            else if bytes > 56 << 10 { Text("\(bytes >> 10) of 64 KB").font(.system(size: 11)).foregroundStyle(campMuted) }
                             Spacer(minLength: 8)
                             // Codex can't send Camp's context tools to a model provider yet.
                             if s.backend == nil {
@@ -1892,11 +2060,11 @@ struct ChatView: View {
                             }
                             if store.chatRunning(s) {
                                 Button("Stop", role: .destructive) { store.stop() }
-                                Button(store.steering ? "Sending…" : "Steer") { store.steerDraft() }.buttonStyle(.borderedProminent).tint(campGreen)
+                                Button(store.steering ? "Sending…" : "Steer") { followLatest = true; store.steerDraft() }.buttonStyle(.borderedProminent).tint(campGreen)
                                     .disabled(!store.readyToSteer || store.steering || store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).keyboardShortcut(.return, modifiers: .command)
                                     .help(s.provider == "Codex" ? "Add input to the current turn" : "Interrupt the current response and send the new direction")
                             } else {
-                                Button { store.send() } label: { Label("Send", systemImage: "arrow.up") }.buttonStyle(.borderedProminent).tint(campGreen)
+                                Button { followLatest = true; store.send() } label: { Label("Send", systemImage: "arrow.up") }.buttonStyle(.borderedProminent).tint(campGreen)
                                     .disabled(store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.loading || store.activityFor(s) != nil || store.preparingPrompts.contains(s.id)).keyboardShortcut(.return, modifiers: .command)
                             }
                         }
@@ -1913,16 +2081,22 @@ struct ChatView: View {
         .task(id: store.selectedID) {
             pickedChild = nil
             contextPicking = false
+            followLatest = true; earlierAnchor = nil
             if let session=store.selected,session.isCloud {store.loadChildren(session)}
             else if let session = store.selected, let local = store.executionSource(session) { store.loadChildren(local) }
             else { store.children = [] }
         }
-        .onChange(of: store.draft) { _, text in
-            if !contextPicking, store.selected?.backend == nil, let query = sessionMentionQuery(text) { contextQuery = query; contextPicking = true }
+        .onChange(of: store.draft) { old, text in
+            if !contextPicking, store.selected?.backend == nil, sessionMentionTyped(from: old, to: text) { contextQuery = ""; contextPicking = true }
         }
         .onChange(of: store.children.map(\.id)) { _, ids in
             if let child = pickedChild, !ids.contains(child.id) { pickedChild = nil }
         }
+    }
+    private func composerPrompt(_ s: CampSession) -> String {
+        if store.chatRunning(s) { return "Steer this turn · ⌘↩ to steer, ⇧⌘↩ to queue" }
+        if store.activityFor(s) != nil { return "Queue a message for after \(s.provider) closes · ⇧⌘↩ to queue" }
+        return s.backend == nil ? "Message \(s.displayProvider) · Type @ to add context · ⌘↩ to send" : "Message \(s.displayProvider) · ⌘↩ to send"
     }
     private func chatHeader(_ session: CampSession) -> some View {
         ViewThatFits(in: .horizontal) {
@@ -1980,7 +2154,7 @@ struct PromptQueueView: View {
                                 Text("\(index + 1)").foregroundStyle(campMuted)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                                    if item.state == "needsReview" { Text("Unconfirmed delivery · Check the transcript before resubmitting").foregroundStyle(Color.orange) }
+                                    if item.state == "needsReview" { CampErrorText("Unconfirmed delivery · Check the transcript before resubmitting") }
                                     else if item.state == "sending" { Text("Starting…").foregroundStyle(campMuted) }
                                 }
                                 Button { store.editQueued(item) } label: { CampIconLabel(symbol: "pencil") }.help("Edit queued prompt").disabled(item.state == "sending")
@@ -2067,7 +2241,7 @@ struct ModelSettingsMenu: View {
             } else { settingsMenu }
             if !planningRow {
                 Text(tuningParts.joined(separator: " · "))
-                    .font(.system(size: 9)).foregroundStyle(campMuted).lineLimit(1)
+                    .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
             }
         }.help(([backend?.name ?? provider, displayedModel] + tuningParts).joined(separator: " · "))
     }
@@ -2153,7 +2327,7 @@ struct ModelSettingsMenu: View {
     private var modelLabelView: some View {
         HStack(spacing: 5) {
             if !planningRow { ProviderMark(provider: provider, size: 13, muted: true) }
-            Text(displayedModel).font(.system(size: planningRow ? 9 : 10)).foregroundStyle(campInk).lineLimit(1)
+            Text(displayedModel).font(.system(size: 10)).foregroundStyle(campInk).lineLimit(1)
         }.frame(minHeight: 24)
     }
 }
@@ -2201,7 +2375,7 @@ struct SourcesView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         LocalProfileList(sources: store.sources)
                         Text("Add another account’s CODEX_HOME or CLAUDE_CONFIG_DIR folder. Cloud-only chats and unreadable macOS user folders are not imported. A saved chat’s author may differ from the account currently logged into that profile.").font(.system(size: 12)).foregroundStyle(campMuted)
-                        if !store.sourceError.isEmpty { Text(store.sourceError).font(.system(size: 12)).foregroundStyle(.orange) }
+                        if !store.sourceError.isEmpty { CampErrorText(store.sourceError, size: 12) }
                     }
                 } else if location == "Models" { ModelProvidersView(store: store) }
                 else if location == "Defaults" { ExecutionDefaultsEditor(store: store) }

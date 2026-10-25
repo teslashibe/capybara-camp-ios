@@ -305,10 +305,17 @@ struct SessionContextComposer: View {
                 .popover(isPresented: $picking) { SessionContextPicker(store: store, destination: destination, query: initialQuery) { picking = false } }
             SessionContextChips(store: store, mentions: mentions, destination: destination, showPlaceholder: true)
         }
-        .onChange(of: store.draft) { _, text in
-            if !picking, let query = sessionMentionQuery(text) { initialQuery = query; picking = true }
+        .onChange(of: store.draft) { old, text in
+            if !picking, sessionMentionTyped(from: old, to: text) { initialQuery = ""; picking = true }
         }
     }
+}
+
+/// True only when this edit typed an "@" that starts a mention at the end of
+/// the draft. Pasted text, later keystrokes and an "@" already dismissed with
+/// Escape don't reopen the picker.
+func sessionMentionTyped(from old: String, to new: String) -> Bool {
+    new.count == old.count + 1 && new.hasPrefix(old) && new.hasSuffix("@") && sessionMentionQuery(new) == ""
 }
 
 func sessionMentionQuery(_ text: String) -> String? {
@@ -445,7 +452,7 @@ struct SessionContextPicker: View {
                     }
                 }
             }
-            if !error.isEmpty { Text(error).font(.system(size: 11)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+            if !error.isEmpty { CampErrorText(error, size: 11) }
         }.padding(16).frame(width: 480, height: 460).onAppear { searchFocused = true }
     }
     func load(_ source: CampSession) {

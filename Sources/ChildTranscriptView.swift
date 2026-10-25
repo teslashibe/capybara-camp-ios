@@ -15,6 +15,8 @@ struct ChildTranscriptView: View {
     @State private var cloudHasMore=false
     @State private var requestID=UUID()
     @State private var cachedAt:Date?
+    @State private var followLatest = true
+    @State private var earlierAnchor: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
@@ -30,23 +32,31 @@ struct ChildTranscriptView: View {
                 Spacer(minLength: 8)
                 if child.status == "running" || child.status == "syncing" { ProgressView().controlSize(.mini) }
                 else { Circle().fill(campGreen).frame(width: 5, height: 5) }
-                Text(child.status.capitalized).lineLimit(1)
+                Text(campStateLabel(child.status)).lineLimit(1)
             }.font(.system(size: 10)).foregroundStyle(campMuted).padding(.horizontal, 22).padding(.vertical, 10)
             ScrollViewReader { proxy in
-                CampTranscriptViewport(padding: 25, followBottom: { proxy.scrollTo("child-bottom", anchor: .bottom) }) {
+                CampTranscriptViewport(padding: 25, pinned: $followLatest, followBottom: { proxy.scrollTo("child-bottom", anchor: .bottom) }) {
                     VStack(alignment: .leading, spacing: 22) {
-                        if !error.isEmpty { Text(error).font(.system(size: 12)).foregroundStyle(Color.orange) }
+                        if !error.isEmpty { CampErrorText(error, size: 12) }
                         if parent.isCloud && cloudHasMore {
-                            Button("Load earlier messages"){Task{await readCloud(more:true)}}.font(.caption).disabled(loading)
+                            Button("Load earlier messages"){earlierAnchor=messages.first?.id;followLatest=false;Task{await readCloud(more:true)}}.font(.caption).disabled(loading)
                         }
                         ForEach(messages) { message in
                             MessageView(message: message, provider: parent.provider,
-                                attachmentAccess: store.attachmentAccess(session: parent, message: message, child: child, revision: cloudRevision))
+                                attachmentAccess: store.attachmentAccess(session: parent, message: message, child: child, revision: cloudRevision)).id(message.id)
                         }
                         Color.clear.frame(height: 1).id("child-bottom")
                     }
-                }.onChange(of: messages) { _, _ in
-                    DispatchQueue.main.async { proxy.scrollTo("child-bottom", anchor: .bottom) }
+                }.onChange(of: messages) { _, new in
+                    if let anchor = earlierAnchor, new.first?.id != anchor, new.contains(where: { $0.id == anchor }) {
+                        earlierAnchor = nil
+                        DispatchQueue.main.async { proxy.scrollTo(anchor, anchor: .top) }
+                    } else if followLatest {
+                        DispatchQueue.main.async { proxy.scrollTo("child-bottom", anchor: .bottom) }
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if !followLatest { CampJumpToLatest { followLatest = true; proxy.scrollTo("child-bottom", anchor: .bottom) } }
                 }
             }
             HStack {

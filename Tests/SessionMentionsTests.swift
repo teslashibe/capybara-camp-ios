@@ -7,6 +7,10 @@ import Foundation
         precondition(sessionMentionQuery("email@example.com") == nil)
         precondition(sessionMentionQuery("@already finished") == nil)
         precondition(sessionMentionQuery("@" + String(repeating: "a", count: 81)) == nil)
+        // The picker opens once, when "@" is typed, not on every later keystroke.
+        precondition(sessionMentionTyped(from: "Read ", to: "Read @") && sessionMentionTyped(from: "", to: "@"))
+        precondition(!sessionMentionTyped(from: "Read @", to: "Read @n") && !sessionMentionTyped(from: "Use @Publish", to: "Use @Published"))
+        precondition(!sessionMentionTyped(from: "email", to: "email@") && !sessionMentionTyped(from: "Read", to: "Read @ses"))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("camp-context-tests-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let historyRef=CloudSourceRef(sessionId:UUID().uuidString,transcriptRevision:3,permissionRevision:1,messageIds:["cited"])

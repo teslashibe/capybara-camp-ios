@@ -110,8 +110,8 @@ struct RunLocationView: View {
                         else if review, let workspace { reviewForm(workspace, remote: remote) }
                         else { cloudForm(remote) }
                     } else { importForm }
-                    if !localError.isEmpty { Text(localError).font(.caption).foregroundStyle(.orange) }
-                    if !execution.error.isEmpty { Text(execution.error).font(.caption).foregroundStyle(.orange) }
+                    if !localError.isEmpty { CampErrorText(localError, size: 11) }
+                    if !execution.error.isEmpty { CampErrorText(execution.error, size: 11) }
                     if execution.pending, let pendingSession = cloud.sessions.first(where: { $0.id == execution.pendingSessionID }) ?? (remote?.id == execution.pendingSessionID ? remote : nil) {
                         HStack {
                             Text("Setup saved for \(pendingSession.title)").font(.caption)
@@ -192,7 +192,7 @@ struct RunLocationView: View {
                 ForEach(candidates) { Text($0.label).tag($0.id) }
                 if !accountID.isEmpty, !candidates.contains(where: { $0.id == accountID }) { Text("Selected account unavailable").tag(accountID) }
             }
-            if !accountID.isEmpty, !candidates.contains(where: { $0.id == accountID }) { Text("Choose a connected account or reconnect the selected account").font(.caption).foregroundStyle(.orange) }
+            if !accountID.isEmpty, !candidates.contains(where: { $0.id == accountID }) { CampErrorText("Choose a connected account or reconnect the selected account", size: 11) }
             if let message=candidates.first(where:{$0.id==accountID})?.workloadMessage { Text(message).font(.caption).foregroundStyle(campMuted) }
             HStack {
                 Button("Manage accounts") { manageAccounts = true }
@@ -219,7 +219,7 @@ struct RunLocationView: View {
                 Toggle("Allow implementation in this workspace", isOn: $implementation)
                 Text(currentLocation == "Cloud" ? "Cloud preparation uses this repository revision" : "Review selected local changes and the pinned Git revision before moving").font(.caption).foregroundStyle(campMuted)
             }
-            if !git.error.isEmpty { Text(git.error).font(.caption).foregroundStyle(.orange) }
+            if !git.error.isEmpty { CampErrorText(git.error, size: 11) }
             Button("Review move") {
                 if currentLocation == "Cloud" {prepare(remote)}
                 else if let choice = workspaceInput(remote) {transferInput=choice;transferReview=true}
