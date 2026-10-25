@@ -345,7 +345,8 @@ import SwiftUI
                               mode: attempt.request.mode == "implementation" ? .implementation : .chat,
                               executionApproved: attempt.request.mode == "implementation", newSession: launch.newSession,
                               executionContext: attempt.request.executionContext ?? "", permissions: attempt.request.mode == "implementation" ? attempt.request.permissionSettings : nil,
-                              restoredHistory: launch.binding.history, makeProcess: makeContinuationProcess)
+                              restoredHistory: launch.binding.history, teammateRequest: attempt.request.requesterUserId != attempt.request.ownerUserId,
+                              makeProcess: makeContinuationProcess)
                 launched = run
             } catch {
                 await finished(attempt, ConversationResult(state: error is CancellationError ? "cancelled" : "failed", message: "Continuation stopped before provider submission", accepted: false), c)

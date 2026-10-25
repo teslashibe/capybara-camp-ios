@@ -17,6 +17,11 @@ struct PermissionSettings: Codable, Equatable {
             ["", "on-request", "never"].contains(approval) && ["", "user", "auto_review"].contains(reviewer) &&
             !(reviewer == "auto_review" && approval == "never")
     }
+    // Codex's auto_review reviewer asks the provider for an OpenAI model, so a
+    // model provider profile only takes manual review.
+    func valid(for session: CampSession) -> Bool {
+        valid(for: session.provider) && !(session.backend != nil && reviewer == "auto_review")
+    }
     var summary: String {
         if inherited { return "Inherit CLI settings" }
         return [profile, sandbox, approval, reviewer, claudeMode].filter { !$0.isEmpty }.map(Self.label).joined(separator: " · ")
@@ -110,7 +115,7 @@ extension CampStore {
     }
     func applyPermissions(_ settings: PermissionSettings, session: CampSession, preview: Bool) async throws {
         guard !session.isCloud, !session.isSharedPlan, session.provider != "Planning", sessionPermissions.error.isEmpty else { throw CampError.message("Restore the local session before changing permissions") }
-        guard settings.valid(for: session.provider) else { throw CampError.message("Invalid provider permission settings") }
+        guard settings.valid(for: session) else { throw CampError.message("Invalid provider permission settings") }
         let initialRevision = permissionRevision(session)
         let context = preview ? nil : try await inspectExecution(session, permissions: settings)
         guard permissionRevision(session) == initialRevision,
@@ -126,6 +131,12 @@ struct PermissionFields: View {
     let provider: String
     let catalog: PermissionCatalog
     @Binding var selection: PermissionSettings
+    var providerProfile = false
+    var reviewers: [String] { catalog.reviewers.filter { !providerProfile || $0 != "auto_review" } }
+    var accepted: Bool { Self.accepts(catalog, selection, providerProfile: providerProfile) }
+    static func accepts(_ catalog: PermissionCatalog, _ selection: PermissionSettings, providerProfile: Bool) -> Bool {
+        catalog.accepts(selection) && !(providerProfile && selection.reviewer == "auto_review")
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Inherit · \(catalog.inherited)").font(.caption).foregroundStyle(campMuted).textSelection(.enabled)
@@ -154,7 +165,7 @@ struct PermissionFields: View {
                 }
                 Picker("Reviewer", selection: $selection.reviewer) {
                     Text("Inherit").tag("")
-                    ForEach(catalog.reviewers, id: \.self) { Text(PermissionSettings.label($0)).tag($0) }
+                    ForEach(reviewers, id: \.self) { Text(PermissionSettings.label($0)).tag($0) }
                 }
             } else {
                 Picker("Permission mode", selection: $selection.claudeMode) {
@@ -162,7 +173,7 @@ struct PermissionFields: View {
                     ForEach(catalog.modes, id: \.self) { Text(PermissionSettings.label($0)).tag($0) }
                 }
             }
-            if !catalog.accepts(selection) {
+            if !accepted {
                 Text("Unavailable selection · \(selection.summary)").font(.caption).foregroundStyle(.red)
             }
             Text(catalog.note).font(.caption).foregroundStyle(campMuted)
@@ -184,7 +195,7 @@ struct SessionPermissionsView: View {
             HStack { Text("Permissions").font(.system(size: 20, weight: .medium)); Spacer(); Button { store.permissionSheet = nil } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }.buttonStyle(.plain).help("Close permissions").accessibilityLabel("Close permissions").keyboardShortcut(.cancelAction) }
             Text(session.title).font(.headline).lineLimit(2)
             if !implementation { Toggle("Chat preview only", isOn: $preview).toggleStyle(.switch) }
-            if let catalog { PermissionFields(provider: session.provider, catalog: catalog, selection: $selection).disabled(preview) }
+            if let catalog { PermissionFields(provider: session.provider, catalog: catalog, selection: $selection, providerProfile: session.backend != nil).disabled(preview) }
             else if error.isEmpty { ProgressView().controlSize(.small) }
             if let run = store.conversation(session) {
                 Text("Current turn · \(run.effectivePermissions.isEmpty ? "Starting" : run.effectivePermissions)").font(.caption).foregroundStyle(campMuted)
@@ -202,7 +213,7 @@ struct SessionPermissionsView: View {
                         catch { self.error = error.localizedDescription }
                         busy = false
                     }
-                }.buttonStyle(.borderedProminent).tint(campGreen).disabled(busy || (!preview && !(catalog?.accepts(selection) ?? false)))
+                }.buttonStyle(.borderedProminent).tint(campGreen).disabled(busy || (!preview && !(catalog.map { PermissionFields.accepts($0, selection, providerProfile: session.backend != nil) } ?? false)))
             }
         }.padding(24).frame(width: 480).background(campCream).foregroundStyle(campInk).tint(campGreen).disabled(busy)
         .task {
@@ -224,7 +235,8 @@ struct ImplementationPermissions: View {
         DisclosureGroup("Permissions · \((executor.permissions ?? PermissionSettings()).summary)") {
             if let catalog {
                 PermissionFields(provider: executor.session.provider, catalog: catalog,
-                    selection: Binding(get: { executor.permissions ?? PermissionSettings() }, set: { value in planning.editExecutor(id) { $0.permissions = value } }))
+                    selection: Binding(get: { executor.permissions ?? PermissionSettings() }, set: { value in planning.editExecutor(id) { $0.permissions = value } }),
+                    providerProfile: executor.session.backend != nil)
             } else if error.isEmpty { ProgressView().controlSize(.small) }
             else { Text(error).font(.caption).foregroundStyle(campMuted) }
         }.font(.system(size: 12)).task(id: executor.session.sourceID) {

@@ -101,15 +101,21 @@ struct ConversationResult: Sendable {
                contexts: [SessionContext] = [], mode: ConversationMode = .chat,
                executionApproved: Bool = false, newSession: Bool = false,
                executionContext: String = "", permissions: PermissionSettings? = nil,
-               restoredHistory: RestoredHistoryReference? = nil,
+               restoredHistory: RestoredHistoryReference? = nil, teammateRequest: Bool = false,
                makeProcess: () throws -> Process = { try Bridge.process("conversation") }) throws {
         guard process == nil, !finished, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               prompt.utf8.count <= 65536 else { throw CampError.message("Write a prompt under 64 KB") }
         self.mode = mode
         guard mode != .implementation || (executionApproved && executionContext.count == 64) else { throw CampError.message("Approve the implementation before enabling project tools") }
-        guard permissions?.valid(for: session.provider) ?? true else { throw CampError.message("Invalid provider permission settings") }
+        guard permissions?.valid(for: session) ?? true else { throw CampError.message("Invalid provider permission settings") }
+        if teammateRequest && session.backend != nil { throw CampError.message("This profile uses your own API key, so it doesn't run teammates' requests") }
+        // A provider profile's key travels only in this stdin line; the helper
+        // hands it to a loopback proxy and never to Codex or a file.
+        let providerKey = try ModelProviderKeys.key(for: session)
         let p = try makeProcess(), out = Pipe(), err = Pipe(), stdin = Pipe()
         var object: [String: Any] = ["session": try JSONSerialization.jsonObject(with: JSONEncoder().encode(session)), "prompt": prompt, "model": model, "effort": tuning.effort, "speed": tuning.speed, "context": try JSONSerialization.jsonObject(with: JSONEncoder().encode(contexts)), "mode": mode.rawValue, "executionApproved": executionApproved, "newSession": newSession, "executionContext": executionContext]
+        if let providerKey { object["providerKey"] = providerKey }
+        if teammateRequest { object["teammateRequest"] = true }
         if let permissions { object["permissions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(permissions)) }
         if let restoredHistory { object["restoredHistory"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(restoredHistory)) }
         var payload = try JSONSerialization.data(withJSONObject: object)

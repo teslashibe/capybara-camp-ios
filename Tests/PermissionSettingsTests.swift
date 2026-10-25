@@ -10,6 +10,10 @@ import Foundation
         precondition(!PermissionSettings(sandbox: "workspace-write", claudeMode: "auto").valid(for: "Codex"))
         precondition(!PermissionSettings(approval: "never", reviewer: "auto_review").valid(for: "Codex"))
         precondition(PermissionSettings(claudeMode: "dontAsk").valid(for: "Claude"))
+        // Codex's auto_review reviewer asks for an OpenAI model, which a provider profile doesn't serve.
+        let keyed = CampSession(id: "Codex:/tmp/.codex-openrouter:one", sessionID: "one", provider: "Codex", sourceID: "Codex:/tmp/.codex-openrouter", sourceLabel: "OpenRouter", root: "/tmp/.codex-openrouter", title: "Provider", cwd: "/tmp", updated: 1, path: "", accountID: "", archived: false, backend: ModelProviderBackend(preset: "openrouter", providerID: "openrouter", name: "OpenRouter"))
+        precondition(!PermissionSettings(approval: "on-request", reviewer: "auto_review").valid(for: keyed) && PermissionSettings(approval: "on-request", reviewer: "user").valid(for: keyed))
+        precondition(PermissionSettings(approval: "on-request", reviewer: "auto_review").valid(for: "Codex"))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }

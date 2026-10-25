@@ -69,7 +69,7 @@ struct SharedExecutionSetupView: View {
                                 Label(target.location == "cloud" ? "Cloud" : source.ownerDeviceId == cloud.credential?.actor.deviceId ? "This Mac" : "Owner’s Mac",
                                     systemImage: target.location == "cloud" ? "cloud" : "desktopcomputer").font(.system(size: 11)).foregroundStyle(campMuted)
                                 Spacer()
-                                if source.ownerUserId == cloud.scope?.userId, let native = store.localSource(for: "camp:" + source.id) ?? store.sessions.first(where: { $0.id == "camp:" + source.id }) {
+                                if source.ownerUserId == cloud.scope?.userId, let native = store.localSource(for: "camp:" + source.id) ?? store.sessions.first(where: { $0.id == "camp:" + source.id }), native.backend == nil {
                                     Button("Run on") { store.executionSheet = native }.disabled(pending)
                                 }
                             }

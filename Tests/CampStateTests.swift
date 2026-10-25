@@ -19,6 +19,9 @@ private struct NoPromotionWork: CampPublishingTransport {
         let b = CampSession(id: "claude-b", sessionID: "b", provider: "Claude", sourceID: "source-b", sourceLabel: "Work", root: "/tmp", title: "Write tests", cwd: "/tmp/Banana", updated: 2, path: "", accountID: "", archived: true)
         store.sessions = [a,b]
         precondition(store.sessionCount("all") == 2 && store.sessionCount("Codex") == 1 && store.sessionCount("Claude") == 1)
+        // Saved indexes from before model providers decode without a backend.
+        let legacy = try JSONDecoder().decode(CampSession.self, from: Data(#"{"id":"x","sessionID":"x","provider":"Codex","sourceID":"s","sourceLabel":".codex","root":"/tmp","title":"t","cwd":"/tmp","updated":1,"path":"","accountID":"","archived":false,"model":""}"#.utf8))
+        precondition(legacy.backend == nil && legacy.displayProvider == "Codex")
         precondition(store.filtered.count == 2)
         store.sourceFilter = "Claude"
         precondition(store.filtered.map(\.id) == [b.id])

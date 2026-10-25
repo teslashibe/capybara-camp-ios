@@ -61,6 +61,8 @@ struct LocalShareStatus {
         guard binding(for: local)?.historySnapshot == nil else { throw CampError.message("Saved history cannot be configured as a live session") }
         task?.cancel(); task = nil; generation = UUID()
         let token = generation
+        // Provider profiles use the owner's own key, so they never take teammates' requests.
+        let allowRequests = allowRequests && local.backend == nil
         var value = binding(for: local) ?? LocalShare(id: UUID().uuidString.lowercased(), local: local, projectId: projectId, shared: shared, allowRequests: allowRequests)
         value.local = local; value.projectId = projectId; value.shared = shared; value.allowRequests = allowRequests
         if let syncToCloud { value.syncToCloud = syncToCloud }

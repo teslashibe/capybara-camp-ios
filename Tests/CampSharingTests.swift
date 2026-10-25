@@ -198,6 +198,21 @@ actor ChangingHistoryFixture {
         precondition(first.2.count > Set(first.2).count, "transport did not reuse the command key")
         let saved = try await cache.shares(scope)
         precondition(saved.first?.local == native && saved.first?.pending == nil, "native identifiers did not round-trip")
+        // A model provider profile runs on the owner's own key, so it never takes teammates' requests.
+        let keyedServer = PublishingFixture(scope: scope, actor: actor)
+        let keyed = CampSharing(cache: try CampCache(directory: root.appendingPathComponent("provider-profile")), export: export)
+        let venice = CampSession(id: "Codex:/local/.codex-venice:fixture", sessionID: UUID().uuidString, provider: "Codex", sourceID: "Codex:/local/.codex-venice", sourceLabel: "Venice AI", root: "/local/.codex-venice", title: "Provider session", cwd: "/local/project", updated: 1, path: "", accountID: "", archived: false, model: "qwen3-coder", backend: ModelProviderBackend(preset: "venice", providerID: "venice", name: "Venice AI"))
+        keyed.childCatalog = sharing.childCatalog
+        keyed.localSession = { id in id == venice.id ? venice : nil }
+        keyed.attach(scope: scope, actor: actor, transport: keyedServer)
+        try await keyed.configure(local: venice, projectId: project, shared: true, allowRequests: true)
+        precondition(keyed.shares.first?.allowRequests == false, "A provider profile accepted teammates' requests")
+        await eventually("provider profile session did not share") { keyed.shares.first?.state == "Shared" }
+        let keyedRemote = await keyedServer.snapshot()
+        precondition(keyedRemote.0?.shared == true && keyedRemote.0?.allowRequests == false && keyedRemote.0?.provider == "Codex")
+        precondition(CampShareView.requestNote(venice) == "Venice AI uses your own API key, so teammates can't request work in this session")
+        precondition(CampShareView.requestNote(native) == "You approve requests from other people before this Mac runs them")
+        keyed.attach(scope: nil, actor: nil, transport: nil)
         precondition(saved.first?.profile?.localId.count == 64, "raw local path was transmitted as profile id")
         let id = saved[0].id
         sharing.attach(scope: nil, actor: nil, transport: nil)

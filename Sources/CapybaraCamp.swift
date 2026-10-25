@@ -18,6 +18,8 @@ struct CampSession: Codable, Identifiable, Equatable, Sendable {
     var model: String = ""
     var effort: String? = nil
     var speed: String? = nil
+    // Set by the helper for a Camp-managed model provider profile.
+    var backend: ModelProviderBackend? = nil
     var project: String { URL(fileURLWithPath: cwd).lastPathComponent }
     var isSharedPlan: Bool { id.hasPrefix("camp-plan:") || id.hasPrefix("camp-plan-draft:") }
     var isCloud: Bool { (id.hasPrefix("camp:") || isSharedPlan) && root.isEmpty }
@@ -29,6 +31,7 @@ struct CampSource: Codable, Identifiable, Equatable {
     let root: String
     let label: String
     let count: Int
+    var backend: ModelProviderBackend? = nil
 }
 struct ImportResult: Codable { let sessions: [CampSession]; let sources: [CampSource]; let errors: [String]; var failedRoots: [String]? = nil }
 struct ChildSession: Codable, Identifiable, Equatable {
@@ -535,7 +538,7 @@ final class TranscriptWatch {
                 let run = LocalConversation(session: local, history: [], prompt: prompt, promptID: request.id)
                 run.completed = completed
                 do {
-                    try run.start(prompt: prompt, model: request.model, tuning: ModelTuning(effort: request.effort, speed: request.speed), contexts: contexts, mode: .implementation, executionApproved: true, newSession: (request.providerSessionId ?? "").isEmpty, executionContext: request.executionContext ?? "", permissions: request.permissionSettings, makeProcess: self.conversationProcess)
+                    try run.start(prompt: prompt, model: request.model, tuning: ModelTuning(effort: request.effort, speed: request.speed), contexts: contexts, mode: .implementation, executionApproved: true, newSession: (request.providerSessionId ?? "").isEmpty, executionContext: request.executionContext ?? "", permissions: request.permissionSettings, teammateRequest: request.requesterUserId != request.ownerUserId, makeProcess: self.conversationProcess)
                     return run
                 } catch { return nil }
             }
@@ -543,7 +546,7 @@ final class TranscriptWatch {
                 let run = LocalConversation(session: local, history: [], prompt: prompt)
                 run.completed = completed
                 do {
-                    try run.start(prompt: prompt, model: request.model, tuning: ModelTuning(effort: request.effort, speed: request.speed), contexts: contexts, mode: .planning, makeProcess: self.conversationProcess)
+                    try run.start(prompt: prompt, model: request.model, tuning: ModelTuning(effort: request.effort, speed: request.speed), contexts: contexts, mode: .planning, teammateRequest: request.requesterUserId != request.ownerUserId, makeProcess: self.conversationProcess)
                     return run
                 } catch { return nil }
             }
@@ -1277,10 +1280,11 @@ final class TranscriptWatch {
             if result.state == "completed" { self.runNextQueued(sessionID: s.id, history: Array(run.messages.suffix(240))) }
         }
         do {
+            // Only a teammate's shared request runs without local tools.
             try run.start(prompt: prompt, model: model, tuning: tuning, contexts: contexts,
                 mode: execution == nil && grant == nil ? .chat : .implementation, executionApproved: execution != nil || grant != nil,
                 newSession: execution.map { !$0.providerSessionCreated } ?? false,
-                executionContext: fingerprint, permissions: permissions, makeProcess: conversationProcess)
+                executionContext: fingerprint, permissions: permissions, teammateRequest: !localTools, makeProcess: conversationProcess)
             // Only a composer send consumed this session's draft; queued, worker
             // and plan turns must not erase what the user is typing.
             let composerSend = queuedID == nil && completion == nil

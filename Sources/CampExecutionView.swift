@@ -19,7 +19,8 @@ struct ExecutionLocationButton: View {
     var remote: CloudSession? { store.executionSession(session) }
     var location: String { store.executionLocationLabel(session) }
     var body: some View {
-        if ["Codex", "Claude"].contains(session.provider) {
+        // Cloud runners use ChatGPT and Claude sign-ins, not provider keys.
+        if ["Codex", "Claude"].contains(session.provider) && session.backend == nil {
             Button { store.executionSheet = session } label: {
                 CampIconLabel(symbol: location == "Cloud" ? "cloud" : "desktopcomputer")
             }.buttonStyle(.plain).foregroundStyle(campMuted)

@@ -38,7 +38,7 @@ struct LocalImplementation: Codable, Equatable, Identifiable {
     var valid: Bool {
         UUID(uuidString: id) != nil && planVersion > 0 && planDigest.count == 64 && context.fingerprint.count == 64 &&
         ["Codex", "Claude"].contains(executor.session.provider) && context.provider == executor.session.provider &&
-        (executor.permissions?.valid(for: executor.session.provider) ?? true) &&
+        (executor.permissions?.valid(for: executor.session) ?? true) &&
         !context.cwd.isEmpty && !context.profile.isEmpty && !providerSessionID.isEmpty && providerSessionID.utf8.count <= 200 &&
         !providerSessionID.contains("/") && !providerSessionID.contains("\\") && executor.model.utf8.count <= 200 &&
         ["approved", "starting", "running", "idle", "complete", "needs_review"].contains(state) &&
@@ -48,13 +48,13 @@ struct LocalImplementation: Codable, Equatable, Identifiable {
         messages.reduce(0, { $0 + $1.text.utf8.count }) <= 8 << 20 &&
         attempts.allSatisfy { UUID(uuidString: $0.id) != nil && $0.prompt.utf8.count <= 65536 && $0.model.utf8.count <= 200 &&
             ["starting", "running", "completed", "cancelled", "failed", "uncertain"].contains($0.state) &&
-            ($0.permissions?.valid(for: executor.session.provider) ?? true) && ($0.permissionFingerprint == nil || $0.permissionFingerprint?.count == 64) }
+            ($0.permissions?.valid(for: executor.session) ?? true) && ($0.permissionFingerprint == nil || $0.permissionFingerprint?.count == 64) }
     }
     func session(id: String, title: String, updated: Double) -> CampSession {
         let source = executor.session
         return CampSession(id: id, sessionID: providerSessionID, provider: source.provider, sourceID: source.sourceID,
             sourceLabel: source.sourceLabel, root: context.profile, title: title, cwd: context.cwd, updated: updated,
-            path: "", accountID: source.accountID, archived: false, model: executor.model)
+            path: "", accountID: source.accountID, archived: false, model: executor.model, backend: source.backend)
     }
 }
 
@@ -83,7 +83,7 @@ extension LocalPlanning {
         guard let plan = ticket(id), plan.current.number == expectedVersion, plan.current.state == "ready",
               plan.current.completedCount == plan.current.workflow.turnLimit, plan.implementation?.active != true,
               plan.selectedExecutor == executor.session.id, plan.executorChoices?[executor.session.id] == executor,
-              executor.permissions?.valid(for: executor.session.provider) ?? true,
+              executor.permissions?.valid(for: executor.session) ?? true,
               plan.implementation?.state != "needs_review" || reviewedUnknown,
               context.provider == executor.session.provider, context.fingerprint.count == 64,
               URL(fileURLWithPath: context.cwd).resolvingSymlinksInPath() == URL(fileURLWithPath: executor.session.cwd).resolvingSymlinksInPath(),
