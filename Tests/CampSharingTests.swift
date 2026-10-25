@@ -212,6 +212,13 @@ actor ChangingHistoryFixture {
         precondition(keyedRemote.0?.shared == true && keyedRemote.0?.allowRequests == false && keyedRemote.0?.provider == "Codex")
         precondition(CampShareView.requestNote(venice) == "Venice AI uses your own API key, so teammates can't request work in this session")
         precondition(CampShareView.requestNote(native) == "You approve requests from other people before this Mac runs them")
+        let archivedProject = CloudProject(id: UUID().uuidString, name: "Old client", archived: true), activeProject = CloudProject(id: UUID().uuidString, name: "Client")
+        precondition(CampShareView.defaultProject([archivedProject, activeProject], existing: nil) == activeProject.id, "Sharing defaulted to an archived project the picker hides")
+        precondition(CampShareView.defaultProject([archivedProject], existing: nil).isEmpty && CampShareView.projectChoices([archivedProject], existing: nil).isEmpty,
+                     "Only archived projects must read as no project, keeping Share disabled")
+        precondition(CampShareView.defaultProject([activeProject, archivedProject], existing: archivedProject.id) == archivedProject.id &&
+                     CampShareView.projectChoices([activeProject, archivedProject], existing: archivedProject.id).map(\.id) == [activeProject.id, archivedProject.id],
+                     "A session already in an archived project keeps it selectable")
         keyed.attach(scope: nil, actor: nil, transport: nil)
         precondition(saved.first?.profile?.localId.count == 64, "raw local path was transmitted as profile id")
         let id = saved[0].id
