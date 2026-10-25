@@ -213,6 +213,16 @@ plain messages:
 | no reply within 90 seconds | `timeout` | The endpoint took too long to answer a short test request |
 | anything else | `provider_error` | The provider returned an error (HTTP <status>), with the provider's own message, minus the key, as `detail` |
 
+In the app, Settings > Model providers runs `provider-check` and then
+`provider-save`, starting a new profile with up to 8 recommended candidates,
+coding models first. The key goes into the Keychain item named by
+`key_account`, and Remove deletes that item after `provider-remove`. Every
+launch path reads the key just before writing the helper's stdin. When a preset
+profile has no key, the turn doesn't start and Camp shows "Add your <Provider>
+key in Settings > Model providers" with a button that opens the tab. These
+profiles have no speed tiers, so the model controls hide Speed, and Run on isn't
+offered because cloud runners can't use them.
+
 Camp can start a new session in any Codex profile, including provider
 profiles: choose the profile, the project folder and the model, then write the
 first message. The session appears in the board like any other.

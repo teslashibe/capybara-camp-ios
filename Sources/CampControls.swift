@@ -129,10 +129,11 @@ struct CampTaskCard<Heading: View, Models: View, Status: View, Actions: View>: V
 
 struct CampCardProvider: View {
     let provider: String
+    var label: String? = nil
     var body: some View {
         HStack(spacing: 5) {
             ProviderMark(provider: provider, size: 13, muted: true)
-            Text(provider).font(.system(size: 10, weight: .medium)).foregroundStyle(campMuted)
+            Text(label ?? provider).font(.system(size: 10, weight: .medium)).foregroundStyle(campMuted).lineLimit(1)
         }
     }
 }

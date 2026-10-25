@@ -103,7 +103,7 @@ struct PlanningModelMenu: View {
         ModelSettingsMenu(provider: p.session.provider, title: "\(p.session.provider) planner", sessionModel: p.session.model,
             modelLabel: p.model.isEmpty ? "Session default" : p.model, models: models,
             caps: models.first { $0.id == p.model } ?? ModelOption(id: p.model, label: p.model), choice: p.tuning,
-            locked: !version.editable, expanded: expanded, planningRow: cardRow, context: "Model for this planning revision",
+            locked: !version.editable, expanded: expanded, planningRow: cardRow, context: "Model for this planning revision", backend: p.session.backend,
             selectModel: { store.planModel(id, slot: slot, model: $0) },
             tune: { store.planTuning(id, slot: slot, effort: $0, speed: $1) })
     }

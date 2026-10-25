@@ -79,10 +79,11 @@ struct ProviderMark: View {
 
 struct ProviderBadge: View {
     let provider: String
+    var label: String? = nil
     var body: some View {
         HStack(spacing: 5) {
             ProviderMark(provider: provider, size: 14)
-            Text(provider).font(.system(size: 10, weight: .medium))
+            Text(label ?? provider).font(.system(size: 10, weight: .medium)).lineLimit(1)
         }.padding(.horizontal, 6).padding(.vertical, 3)
             .background(ProviderMark.wash(provider)).clipShape(RoundedRectangle(cornerRadius: 5))
     }

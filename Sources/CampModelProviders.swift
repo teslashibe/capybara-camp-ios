@@ -32,6 +32,68 @@ struct ModelProviderPreset: Identifiable {
     static func named(_ id: String) -> ModelProviderPreset? { all.first { $0.id == id } }
 }
 
+struct ProviderModel: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    var description: String? = nil
+    var efforts: [String] = []
+    var defaultEffort: String? = nil
+    var contextWindow: Int64 = 0
+    var vision = false
+    var coding = false
+    private enum CodingKeys: String, CodingKey {
+        case id, label, description, efforts, vision, coding
+        case defaultEffort = "default_effort", contextWindow = "context_window"
+    }
+    init(id: String, label: String, efforts: [String] = [], contextWindow: Int64 = 0, vision: Bool = false, coding: Bool = false) {
+        self.id = id; self.label = label; self.efforts = efforts; self.contextWindow = contextWindow; self.vision = vision; self.coding = coding
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? id
+        description = try c.decodeIfPresent(String.self, forKey: .description)
+        efforts = try c.decodeIfPresent([String].self, forKey: .efforts) ?? []
+        defaultEffort = try c.decodeIfPresent(String.self, forKey: .defaultEffort)
+        contextWindow = try c.decodeIfPresent(Int64.self, forKey: .contextWindow) ?? 0
+        vision = try c.decodeIfPresent(Bool.self, forKey: .vision) ?? false
+        coding = try c.decodeIfPresent(Bool.self, forKey: .coding) ?? false
+    }
+}
+
+struct ProviderProfile: Codable, Identifiable, Equatable, Sendable {
+    let profile: String
+    let sourceID: String
+    let preset: String
+    let name: String
+    let providerID: String
+    let baseURL: String
+    var headers: [String: String]
+    let keyAccount: String
+    let keyRequired: Bool
+    var modelsUpdatedAt: String
+    var defaultModel: String
+    var models: [ProviderModel]
+    var id: String { profile }
+    var providerName: String { ModelProviderPreset.named(preset)?.name ?? name }
+    private enum CodingKeys: String, CodingKey {
+        case profile, preset, name, headers, models
+        case sourceID = "source_id", providerID = "provider_id", baseURL = "base_url", keyAccount = "key_account"
+        case keyRequired = "key_required", modelsUpdatedAt = "models_updated_at", defaultModel = "default_model"
+    }
+}
+
+struct ProviderCheck: Codable, Equatable, Sendable {
+    let ok: Bool
+    let code: String
+    let message: String
+    var detail: String? = nil
+    var step: String? = nil
+    var status: Int? = nil
+    var model: String? = nil
+    var candidates: [ProviderModel] = []
+}
+
 struct ModelProviderKeyMissing: LocalizedError, Equatable {
     let profile: String
     let provider: String
@@ -115,4 +177,202 @@ enum ModelProviderKeys {
         if key.isEmpty && backend.keyRequired { throw ModelProviderKeyMissing(profile: session.root, provider: backend.providerName) }
         return key.isEmpty ? nil : key
     }
+}
+
+// Settings > Model providers. The helper owns profiles on disk; this store
+// owns their keys and keeps the list the settings tab shows.
+@MainActor final class ModelProviders: ObservableObject {
+    static let recommendedCount = 8
+    static let maximumModels = 40
+    @Published private(set) var profiles: [ProviderProfile] = []
+    @Published private(set) var candidates: [String: [ProviderModel]] = [:]
+    @Published private(set) var savedKeys: Set<String> = []
+    @Published private(set) var working = ""
+    @Published var selectedID = ""
+    @Published var adding = false
+    @Published var replacingKey = ""
+    @Published var choosingModels = ""
+    @Published var error = ""
+    @Published var detail = ""
+    @Published var notice = ""
+    let keys: ModelProviderKeyStore
+    var changed: (() -> Void)?
+    // The bundled helper; tests and the UI audit replace it.
+    var call: (String, Data) async throws -> Data
+    private struct Saved: Decodable { let profile: ProviderProfile }
+    private struct Listed: Decodable { let profile: ProviderProfile; let candidates: [ProviderModel]; let selected: [String] }
+    private struct Profiles: Decodable { let profiles: [ProviderProfile] }
+
+    init(keys: ModelProviderKeyStore, call: @escaping (String, Data) async throws -> Data = { try await Bridge.call($0, input: $1) }) {
+        self.keys = keys; self.call = call
+    }
+    var selection: ProviderProfile? { profiles.first { $0.profile == selectedID } }
+    func hasKey(_ profile: ProviderProfile) -> Bool { savedKeys.contains(profile.keyAccount) }
+
+    // Candidates arrive tool-capable and coding first; start with the first few.
+    static func recommended(_ candidates: [ProviderModel]) -> [String] {
+        Array((candidates.filter(\.coding) + candidates.filter { !$0.coding }).prefix(recommendedCount).map(\.id))
+    }
+    static func headers(_ text: String) throws -> [String: String] {
+        var result: [String: String] = [:]
+        for line in text.split(whereSeparator: \.isNewline) where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+            guard let colon = line.firstIndex(of: ":") else { throw CampError.message("Write each header as Name: value on its own line") }
+            let name = line[..<colon].trimmingCharacters(in: .whitespaces), value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty, !value.isEmpty else { throw CampError.message("Write each header as Name: value on its own line") }
+            result[name] = value
+        }
+        return result
+    }
+
+    func refresh() async {
+        do {
+            let listed = try JSONDecoder().decode(Profiles.self, from: await call("provider-profiles", Data("{}".utf8))).profiles
+            profiles = listed
+            savedKeys = Set(listed.filter { keys.contains(account: $0.keyAccount) }.map(\.keyAccount))
+            if selection == nil { selectedID = listed.first?.profile ?? "" }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    // Check first so a failure shows the provider's own detail, then save with
+    // a recommended selection and keep the key under the profile's account.
+    func add(preset: String, name: String, baseURL: String, headers: [String: String], model: String, key: String) async -> ProviderProfile? {
+        guard begin("Checking the connection…") else { return nil }
+        defer { working = "" }
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines), model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        var draft: [String: Any] = ["preset": preset]
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !label.isEmpty { draft["name"] = label }
+        if preset == "custom" {
+            draft["base_url"] = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !headers.isEmpty { draft["headers"] = headers }
+        }
+        var request: [String: Any] = ["draft": draft]
+        if !key.isEmpty { request["key"] = key }
+        if !model.isEmpty { request["model"] = model }
+        do {
+            let check = try JSONDecoder().decode(ProviderCheck.self, from: await call("provider-check", JSONSerialization.data(withJSONObject: request)))
+            guard check.ok else { error = check.message; detail = check.detail ?? ""; return nil }
+            var ids = Self.recommended(check.candidates)
+            if !model.isEmpty { ids.removeAll { $0 == model }; ids.insert(model, at: 0) }
+            working = "Saving the profile…"
+            var save = draft
+            save["models"] = Array(ids.prefix(Self.maximumModels))
+            if !key.isEmpty { save["key"] = key }
+            let profile = try JSONDecoder().decode(Saved.self, from: await call("provider-save", JSONSerialization.data(withJSONObject: save))).profile
+            upsert(profile)
+            candidates[profile.profile] = check.candidates
+            selectedID = profile.profile; adding = false
+            notice = "\(profile.name) is ready with \(Self.count(profile.models.count)). Change them below"
+            choosingModels = check.candidates.isEmpty ? "" : profile.profile
+            if !key.isEmpty { storeKey(key, for: profile) }
+            changed?()
+            return profile
+        } catch { self.error = error.localizedDescription; return nil }
+    }
+
+    @discardableResult
+    func loadCandidates(_ profile: ProviderProfile) async -> Bool {
+        guard begin("Reading the provider's models…") else { return false }
+        defer { working = "" }
+        do { return try await list(profile, models: nil) != nil } catch { report(error, profile); return false }
+    }
+
+    @discardableResult
+    func saveModels(_ profile: ProviderProfile, ids: [String]) async -> Bool {
+        guard !ids.isEmpty else { error = "Choose at least one model"; return false }
+        guard ids.count <= Self.maximumModels else { error = "Choose up to 40 models"; return false }
+        guard begin("Saving models…") else { return false }
+        defer { working = "" }
+        do {
+            guard let saved = try await list(profile, models: ids) else { return false }
+            choosingModels = ""; notice = "Saved \(Self.count(saved.models.count))"; changed?()
+            return true
+        } catch { report(error, profile); return false }
+    }
+
+    // Lists the provider again and rewrites the catalog, keeping the saved
+    // models it still offers, so names, context windows and efforts are current.
+    @discardableResult
+    func refreshModels(_ profile: ProviderProfile) async -> Bool {
+        guard begin("Refreshing models…") else { return false }
+        defer { working = "" }
+        do {
+            guard let listed = try await list(profile, models: nil) else { return false }
+            let offered = candidates[listed.profile] ?? []
+            var keep = listed.models.map(\.id).filter { id in profile.preset == "custom" || offered.contains { $0.id == id } }
+            if keep.isEmpty { keep = Self.recommended(offered) }
+            guard !keep.isEmpty else { error = "The provider lists no models that can call tools"; return false }
+            guard let saved = try await list(listed, models: keep) else { return false }
+            notice = "Models refreshed · \(Self.count(saved.models.count))"; changed?()
+            return true
+        } catch { report(error, profile); return false }
+    }
+
+    // Saving with a key runs the helper's connection check first.
+    @discardableResult
+    func replaceKey(_ profile: ProviderProfile, key: String) async -> Bool {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { error = "Enter the provider's API key"; return false }
+        guard begin("Checking the key…") else { return false }
+        defer { working = "" }
+        do {
+            let saved = try JSONDecoder().decode(Saved.self, from: await call("provider-save", JSONSerialization.data(withJSONObject: ["profile": profile.profile, "key": key]))).profile
+            upsert(saved)
+            guard storeKey(key, for: saved) else { return false }
+            replacingKey = ""; notice = "Key saved in the Keychain"
+            return true
+        } catch { self.error = error.localizedDescription; return false }
+    }
+
+    // Unregisters the profile and deletes its key. The folder and its sessions
+    // stay and show as an ordinary Codex profile.
+    @discardableResult
+    func remove(_ profile: ProviderProfile) async -> Bool {
+        guard begin("Removing \(profile.name)…") else { return false }
+        defer { working = "" }
+        do {
+            _ = try await call("provider-remove", JSONSerialization.data(withJSONObject: ["profile": profile.profile]))
+            profiles.removeAll { $0.profile == profile.profile }; candidates[profile.profile] = nil
+            if selectedID == profile.profile { selectedID = profiles.first?.profile ?? "" }
+            changed?()
+            do { try keys.remove(account: profile.keyAccount); savedKeys.remove(profile.keyAccount) }
+            catch { self.error = "Camp removed \(profile.name) but couldn't delete its key from the Keychain"; return false }
+            notice = "Removed \(profile.name). Its sessions stay as an ordinary Codex profile"
+            return true
+        } catch { self.error = error.localizedDescription; return false }
+    }
+
+    private func list(_ profile: ProviderProfile, models: [String]?) async throws -> ProviderProfile? {
+        var request: [String: Any] = ["profile": profile.profile]
+        if let key = try storedKey(profile) { request["key"] = key }
+        if let models { request["models"] = models }
+        let listed = try JSONDecoder().decode(Listed.self, from: await call("provider-models", JSONSerialization.data(withJSONObject: request)))
+        candidates[listed.profile.profile] = listed.candidates
+        upsert(listed.profile)
+        return listed.profile
+    }
+    private func storedKey(_ profile: ProviderProfile) throws -> String? {
+        let key = try keys.read(account: profile.keyAccount) ?? ""
+        if key.isEmpty && profile.keyRequired { throw ModelProviderKeyMissing(profile: profile.profile, provider: profile.providerName) }
+        return key.isEmpty ? nil : key
+    }
+    @discardableResult
+    private func storeKey(_ key: String, for profile: ProviderProfile) -> Bool {
+        do { try keys.save(key, account: profile.keyAccount, label: "Capybara Camp · \(profile.name)"); savedKeys.insert(profile.keyAccount); return true }
+        catch { self.error = "Camp saved \(profile.name) but couldn't store its key in the Keychain. Replace the key to try again"; return false }
+    }
+    private func report(_ error: Error, _ profile: ProviderProfile) {
+        if error is ModelProviderKeyMissing { self.error = "Add a key for \(profile.name) first"; replacingKey = profile.profile }
+        else { self.error = error.localizedDescription }
+    }
+    private func begin(_ message: String) -> Bool {
+        guard working.isEmpty else { return false }
+        working = message; error = ""; detail = ""; notice = ""
+        return true
+    }
+    private func upsert(_ profile: ProviderProfile) {
+        if let index = profiles.firstIndex(where: { $0.profile == profile.profile }) { profiles[index] = profile }
+        else { profiles = (profiles + [profile]).sorted { $0.profile < $1.profile } }
+    }
+    static func count(_ models: Int) -> String { models == 1 ? "1 model" : "\(models) models" }
 }
