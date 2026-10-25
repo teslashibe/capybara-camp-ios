@@ -140,7 +140,7 @@ struct PlanningCard: View {
                 HStack(spacing: 6) {
                     if plan.current.state == "running" { ProgressView().controlSize(.mini).frame(width: 12, height: 12) }
                     else { Image(systemName: plan.current.state == "ready" ? "checkmark" : "circle").font(.system(size: 8)) }
-                    Text(plan.current.state == "ready" ? "Plan ready to review" : "\(plan.current.completedCount) of \(plan.current.workflow.turnLimit) · \(plan.current.state.replacingOccurrences(of: "_", with: " "))")
+                    Text(plan.current.state == "ready" ? "Plan ready to review" : "\(plan.current.completedCount) of \(plan.current.workflow.turnLimit) · \(planningStateLabel(plan.current.state))")
                         .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
                 }
             } actions: {
@@ -347,7 +347,7 @@ struct PlanningWorkspace: View {
                 MessageView(message: Message(id: "\(version.number):\(step.ordinal)", role: "assistant", text: step.output.isEmpty ? live : step.output),
                     metadata: "\(planner.session.provider) · \(planner.model) · \(ModelMenu.effortName(planner.tuning.effort)) effort · \(ModelMenu.speedName(planner.tuning.speed))", fontSize: 12)
             }
-            else { Text(step.state == "pending" ? "Waiting" : step.state.replacingOccurrences(of: "_", with: " ").capitalized).font(.system(size: 11)).foregroundStyle(campMuted) }
+            else { Text(planningStateLabel(step.state)).font(.system(size: 11)).foregroundStyle(campMuted) }
             if !step.error.isEmpty { Text(step.error).font(.system(size: 11)).foregroundStyle(.orange) }
             if let count = step.usage.outputTokens { Text("\(count.formatted()) output tokens").font(.system(size: 10)).foregroundStyle(campMuted) }
         }
@@ -370,7 +370,7 @@ struct PlanningWorkspace: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Planning history").font(.system(size: 13, weight: .medium))
                 ForEach(plan.versions.reversed()) { version in
-                    DisclosureGroup("Version \(version.number) · \(version.state.replacingOccurrences(of: "_", with: " "))", isExpanded: Binding(get: { expandedVersions.contains(version.number) }, set: { expanded in if expanded { expandedVersions.insert(version.number) } else { expandedVersions.remove(version.number) } })) {
+                    DisclosureGroup("Version \(version.number) · \(planningStateLabel(version.state))", isExpanded: Binding(get: { expandedVersions.contains(version.number) }, set: { expanded in if expanded { expandedVersions.insert(version.number) } else { expandedVersions.remove(version.number) } })) {
                         VStack(alignment: .leading, spacing: 18) {
                             Text(version.brief).font(.system(size: 12)).textSelection(.enabled)
                             ForEach(version.planners, id: \.session.id) { planner in Text("\(planner.session.provider) · \(planner.model) · \(ModelMenu.effortName(planner.tuning.effort)) effort · \(ModelMenu.speedName(planner.tuning.speed))").font(.system(size: 10)).foregroundStyle(campMuted) }
@@ -379,7 +379,7 @@ struct PlanningWorkspace: View {
                     }
                 }
                 ForEach((plan.implementations ?? []).reversed()) { execution in
-                    DisclosureGroup("Implementation · \(execution.executor.session.provider) · \(execution.state)") {
+                    DisclosureGroup("Implementation · \(execution.executor.session.provider) · \(planningStateLabel(execution.state))") {
                         ForEach(execution.messages) { MessageView(message: $0, provider: execution.executor.session.provider) }
                     }
                 }
@@ -396,7 +396,7 @@ struct PlanningWorkspace: View {
                 if plan.current.editable {
                     Toggle(plan.current.workflow.budgetLabel, isOn: Binding(get: { plan.current.budgetPolicy == "calls" }, set: { value in planning.edit(id) { $0.budgetPolicy = value ? "calls" : "strict_tokens" } }))
                         .toggleStyle(.checkbox).font(.system(size: 11))
-                } else { Text(plan.current.state == "running" ? "Planning continues while you browse" : plan.current.state.replacingOccurrences(of: "_", with: " ").capitalized).font(.system(size: 11)).foregroundStyle(campMuted) }
+                } else { Text(plan.current.state == "running" ? "Planning continues while you browse" : planningStateLabel(plan.current.state)).font(.system(size: 11)).foregroundStyle(campMuted) }
                 Spacer()
                 if plan.current.state == "ready" && plan.current.workflow == .single && section == "Plans" {
                     implementationLink(plan)

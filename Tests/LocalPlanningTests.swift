@@ -32,6 +32,9 @@ import Foundation
         precondition(engine.ticket(id)?.current.brief == "A bounded plan")
         precondition(engine.edit(id) { $0.brief = "A bounded plan" })
         precondition(engine.error.isEmpty, "A valid unchanged draft retained a stale error")
+        let labels = ["needs_review": "Needs review", "draft": "Draft", "pending": "Waiting", "claimed": "Starting", "started": "Running",
+            "queued": "Queued", "cancel_requested": "Stopping", "outcome_unknown": "Unconfirmed", "unknown": "Unconfirmed", "complete": "Complete"]
+        for (state, label) in labels { precondition(planningStateLabel(state) == label, "Raw planning state \(state) reached a label") }
         precondition(engine.ticket(id)?.current.budgetPolicy == "calls", "New plans must start with the turn limit on")
         precondition(PlanningMode.comparison.startRequirement(brief: "A bounded plan", budgetPolicy: "calls") == nil)
         precondition(PlanningMode.comparison.startRequirement(brief: " \n", budgetPolicy: "calls") == "Write a brief to start")

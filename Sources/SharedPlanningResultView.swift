@@ -28,7 +28,7 @@ struct SharedPlanningResultView: View {
                 header
                 Text(result.version.brief).font(.system(size: 12)).textSelection(.enabled).lineLimit(4)
                 if let imported = result.version.imported {
-                    Label("Imported history · " + imported.state.replacingOccurrences(of: "_", with: " "), systemImage: "tray.and.arrow.down")
+                    Label("Imported history · " + planningStateLabel(imported.state), systemImage: "tray.and.arrow.down")
                         .font(.system(size: 11)).foregroundStyle(campMuted)
                         .help("Saved local results. Importing did not run the providers")
                 }
@@ -36,7 +36,7 @@ struct SharedPlanningResultView: View {
                 PlanningStageBar(mode: result.version.workflow, section: $section, completed: completedStages, canImplement: canOpenImplementation, showImplementation: canOpenImplementation)
                 resultContent
                 HStack {
-                    Text("\(result.version.steps.filter { $0.state == "completed" }.count) of \(result.version.workflow.turnLimit) · \(result.version.state.replacingOccurrences(of: "_", with: " "))").font(.system(size: 11)).foregroundStyle(campMuted)
+                    Text("\(result.version.steps.filter { $0.state == "completed" }.count) of \(result.version.workflow.turnLimit) · \(planningStateLabel(result.version.state))").font(.system(size: 11)).foregroundStyle(campMuted)
                     Spacer()
                     if result.creatorUserId == store.cloud.scope?.userId,
                        result.version.imported == nil, result.activeVersion == result.version.version {
@@ -233,7 +233,7 @@ private struct SharedPlanningLiveStep: View {
             if live.messages.isEmpty {
                 HStack {
                     if ["started", "claimed"].contains(step.state) { ProgressView().controlSize(.small) }
-                    Text(step.state.replacingOccurrences(of: "_", with: " ")).font(.caption).foregroundStyle(campMuted)
+                    Text(planningStateLabel(step.state)).font(.caption).foregroundStyle(campMuted)
                 }
             } else {
                 ForEach(live.messages) { message in

@@ -147,7 +147,7 @@ struct SharedPlanningCard: View {
             HStack(spacing: 6) {
                 if ticket?.stage == .progress || planning.pending(id) { ProgressView().controlSize(.mini).frame(width: 12, height: 12) }
                 else { Image(systemName: ticket?.state == "ready" ? "checkmark" : "circle").font(.system(size: 8)) }
-                Text(draft?.cancelRequested == true ? "Cancellation waiting to sync" : planning.pending(id) ? "Waiting to sync" : ticket?.implementation?.statusLabel ?? (ticket?.state == "ready" ? "Plan ready to review" : "\(ticket?.completed ?? 0) of \(mode.turnLimit) · \(ticket?.state ?? "draft")"))
+                Text(draft?.cancelRequested == true ? "Cancellation waiting to sync" : planning.pending(id) ? "Waiting to sync" : ticket?.implementation?.statusLabel ?? (ticket?.state == "ready" ? "Plan ready to review" : "\(ticket?.completed ?? 0) of \(mode.turnLimit) · \(planningStateLabel(ticket?.state ?? "draft"))"))
                     .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
             }
         } actions: {
