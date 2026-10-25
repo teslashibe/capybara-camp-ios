@@ -32,8 +32,22 @@ import Foundation
         precondition(engine.ticket(id)?.current.brief == "A bounded plan")
         precondition(engine.edit(id) { $0.brief = "A bounded plan" })
         precondition(engine.error.isEmpty, "A valid unchanged draft retained a stale error")
+        let labels = ["needs_review": "Needs review", "draft": "Draft", "pending": "Waiting", "claimed": "Starting", "started": "Running",
+            "queued": "Queued", "cancel_requested": "Stopping", "outcome_unknown": "Unconfirmed", "unknown": "Unconfirmed", "complete": "Complete"]
+        for (state, label) in labels { precondition(planningStateLabel(state) == label, "Raw planning state \(state) reached a label") }
+        precondition(!planningBriefIsLong("A bounded plan") && !planningBriefIsLong("One\nTwo\nThree"))
+        precondition(planningBriefIsLong("One\nTwo\nThree\nFour") && planningBriefIsLong(String(repeating: "x", count: 241)), "A long started brief must offer Show full brief")
+        precondition(engine.ticket(id)?.current.budgetPolicy == "calls", "New plans must start with the turn limit on")
+        precondition(PlanningMode.comparison.startRequirement(brief: "A bounded plan", budgetPolicy: "calls") == nil)
+        precondition(PlanningMode.comparison.startRequirement(brief: " \n", budgetPolicy: "calls") == "Write a brief to start")
+        precondition(PlanningMode.single.startRequirement(brief: String(repeating: "x", count: 8193), budgetPolicy: "calls") == "Shorten the brief to 8 KB to start")
+        precondition(PlanningMode.single.startRequirement(brief: "Plan", budgetPolicy: "strict_tokens") == "Turn on “Stop after one turn” to start")
+        precondition(PlanningMode.comparison.startRequirement(brief: "Plan", budgetPolicy: "strict_tokens") == "Turn on “Stop after five turns” to start")
+        precondition(CloudPlanningInput(title: "", projectId: "", brief: "", shared: false, planners: []).budgetPolicy == "calls", "New shared drafts must start with the turn limit on")
+        engine.edit(id) { $0.budgetPolicy = "strict_tokens" }
         engine.start(id)
         precondition(engine.ticket(id)?.current.state == "draft")
+        precondition(engine.error.contains("Stop after five turns"), "A blocked start must name the setting to turn on")
         precondition(!FileManager.default.fileExists(atPath: trace.path), "Strict token limits must fail before launching")
         engine.edit(id) { $0.budgetPolicy = "calls" }
         engine.start(id)
@@ -65,8 +79,14 @@ import Foundation
         engine.edit(restartID) { $0.brief = "Restart test"; $0.budgetPolicy = "calls" }
         engine.start(restartID)
         try await until { engine.ticket(restartID)?.current.steps.prefix(2).allSatisfy { $0.state == "running" } == true }
+        let running = engine.ticket(restartID)!.current
+        precondition(running.stopsWork && running.runningTurns == 2, "A running plan must ask before it stops its turns")
+        precondition(PlanningConfirmation.restartMessage(running: running.runningTurns, paused: false).hasPrefix("Stops 2 running turns. This version stays in history"))
+        precondition(PlanningConfirmation.cancelMessage(running: 1, paused: true).hasPrefix("Stops 1 running turn. Finished turns stay in history"))
+        precondition(PlanningConfirmation.cancelMessage(running: 0, paused: true).hasPrefix("Ends the paused plan."))
         engine.restart(restartID)
         try await until { engine.activeCount == 0 }
+        precondition(engine.ticket(restartID)?.versions[0].stopsWork == false && engine.ticket(restartID)?.current.stopsWork == false)
         precondition(engine.ticket(restartID)?.versions.count == 2)
         precondition(engine.ticket(restartID)?.current.state == "draft")
         precondition(engine.ticket(restartID)?.current.steps.isEmpty == true)
@@ -75,6 +95,15 @@ import Foundation
         try await until { engine.ticket(restartID)?.current.state == "ready" }
         precondition(engine.ticket(restartID)?.versions[0].state == "cancelled")
         precondition(engine.ticket(restartID)?.versions[1].completedCount == 5)
+
+        // A cancelled plan's footer offers a new revision that keeps the brief.
+        let cancelledID = engine.create(planners: planners)!
+        engine.edit(cancelledID) { $0.brief = "Cancelled brief" }
+        engine.cancel(cancelledID)
+        precondition(engine.ticket(cancelledID)?.current.state == "cancelled" && engine.ticket(cancelledID)?.current.stopsWork == false)
+        engine.restart(cancelledID)
+        precondition(engine.ticket(cancelledID)?.current.number == 2 && engine.ticket(cancelledID)?.current.editable == true)
+        precondition(engine.ticket(cancelledID)?.current.brief == "Cancelled brief" && engine.ticket(cancelledID)?.current.budgetPolicy == "calls")
 
         // A started process that closes without a terminal event is not retried.
         let unknown = configured(root.appendingPathComponent("unknown"), scenario: "started-only", trace: trace)

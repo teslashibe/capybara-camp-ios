@@ -90,6 +90,49 @@ extension CampStore {
     }
 }
 
+struct PlanningBriefEditor: View {
+    @Binding var text: String
+    var height: CGFloat = 75
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            TextEditor(text: $text).font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: height)
+                .padding(8).background(.white).clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text("Describe the change you want planned. Type @ to attach a session")
+                            .font(.system(size: 13)).foregroundStyle(campMuted).padding(.horizontal, 13).padding(.vertical, 8)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .accessibilityLabel("Planning brief").accessibilityHint("Describe the change you want planned")
+            if let size = planningBriefSize(text) {
+                Text(size).font(.system(size: 10)).foregroundStyle(text.utf8.count > 8192 ? .orange : campMuted)
+            }
+        }
+    }
+}
+
+// A started brief stays short so it never squeezes the planner panes; the
+// full text scrolls in a bounded box when expanded.
+struct PlanningBriefText: View {
+    let text: String
+    @State private var expanded = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if expanded {
+                ScrollView { Text(text).font(.system(size: 12)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(maxHeight: 160)
+            } else {
+                Text(text).font(.system(size: 12)).textSelection(.enabled).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if planningBriefIsLong(text) {
+                Button(expanded ? "Show less" : "Show full brief") { expanded.toggle() }
+                    .buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(campGreen)
+            }
+        }
+    }
+}
+
 struct PlanningModelMenu: View {
     @ObservedObject var store: CampStore
     let id: String
@@ -109,10 +152,29 @@ struct PlanningModelMenu: View {
     }
 }
 
+enum PlanningAction: Identifiable { case restart, cancel; var id: Self { self } }
+
+extension View {
+    // Asks before an action stops running or paused provider turns.
+    func planningConfirmation(_ action: Binding<PlanningAction?>, running: Int, paused: Bool,
+                              restart: @escaping () -> Void = {}, cancel: @escaping () -> Void) -> some View {
+        confirmationDialog(action.wrappedValue == .restart ? "Start a new revision?" : "Cancel planning?",
+            isPresented: Binding(get: { action.wrappedValue != nil }, set: { if !$0 { action.wrappedValue = nil } }),
+            titleVisibility: .visible, presenting: action.wrappedValue) { value in
+            if value == .restart { Button("Start new revision", role: .destructive, action: restart) }
+            else { Button("Cancel planning", role: .destructive, action: cancel) }
+            Button("Keep planning", role: .cancel) {}
+        } message: { value in
+            Text(value == .restart ? PlanningConfirmation.restartMessage(running: running, paused: paused) : PlanningConfirmation.cancelMessage(running: running, paused: paused))
+        }
+    }
+}
+
 struct PlanningCard: View {
     @ObservedObject var store: CampStore
     let planning: LocalPlanning
     let id: String
+    @State private var confirming: PlanningAction?
     var body: some View {
         if let plan = planning.ticket(id) {
             CampTaskCard(store: store, session: plan.session) {
@@ -123,8 +185,10 @@ struct PlanningCard: View {
                         Button("Open plan") { store.open(plan.session) }
                         Button("Save to Camp", systemImage: "icloud.and.arrow.up") { store.planPromotionSheet = plan.session }
                         ProjectAssignmentMenu(store:store,session:plan.session)
-                        Button("Start over") { planning.restart(id); store.open(plan.session) }
-                        Button("Cancel planning") { planning.cancel(id) }.disabled(plan.current.state == "ready" || plan.current.state == "cancelled")
+                        Button("Start new revision") {
+                            if plan.current.stopsWork { confirming = .restart } else { planning.restart(id); store.open(plan.session) }
+                        }.disabled(plan.current.editable)
+                        Button("Cancel planning") { confirming = .cancel }.disabled(!plan.current.stopsWork)
                     } label: { CampIconLabel(symbol: "ellipsis").foregroundStyle(campMuted) }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Plan actions for \(plan.title)")
                 }
@@ -140,7 +204,7 @@ struct PlanningCard: View {
                 HStack(spacing: 6) {
                     if plan.current.state == "running" { ProgressView().controlSize(.mini).frame(width: 12, height: 12) }
                     else { Image(systemName: plan.current.state == "ready" ? "checkmark" : "circle").font(.system(size: 8)) }
-                    Text(plan.current.state == "ready" ? "Plan ready to review" : "\(plan.current.completedCount) of \(plan.current.workflow.turnLimit) · \(plan.current.state.replacingOccurrences(of: "_", with: " "))")
+                    Text(plan.current.state == "ready" ? "Plan ready to review" : "\(plan.current.completedCount) of \(plan.current.workflow.turnLimit) · \(planningStateLabel(plan.current.state))")
                         .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
                 }
             } actions: {
@@ -150,6 +214,8 @@ struct PlanningCard: View {
                     CampCardOpenAction(title: "Open plan") { store.openPlan(plan.session) }.accessibilityLabel("Open \(plan.title)")
                 }
             }
+            .planningConfirmation($confirming, running: plan.current.runningTurns, paused: plan.current.state == "paused",
+                restart: { planning.restart(id); store.open(plan.session) }, cancel: { planning.cancel(id) })
         }
     }
 }
@@ -165,6 +231,7 @@ struct PlanningWorkspace: View {
     @State private var reviewedUnknown = false
     @State private var expandedVersions: Set<Int> = []
     @State private var focusedSlot: Int?
+    @State private var confirming: PlanningAction?
     var plan: LocalPlan? { planning.ticket(id) }
     var body: some View {
         if let plan {
@@ -183,17 +250,17 @@ struct PlanningWorkspace: View {
                             .help("Save this ticket to Camp").accessibilityLabel("Save this ticket to Camp")
                         Button {
                             if plan.current.state == "needs_review" && !reviewedUnknown { section = "History" }
-                            else { planning.restart(id, reviewedUnknown: reviewedUnknown); section = "Plans" }
+                            else if plan.current.stopsWork { confirming = .restart }
+                            else { restart() }
                         } label: { CampIconLabel(symbol: "arrow.counterclockwise") }
-                            .help("Start over and keep history").accessibilityLabel("Start planning over")
+                            .help("Start a new revision and keep history").accessibilityLabel("Start new revision").disabled(plan.current.editable)
                         Button { store.view = "Board" } label: { CampIconLabel(symbol: "xmark") }
                             .help("Back to board").accessibilityLabel("Back to board")
                     }.buttonStyle(.plain).padding(.horizontal, 22).padding(.vertical, 10)
                     if plan.current.editable {
                         VStack(alignment: .leading, spacing: 10) {
-                            TextEditor(text: $brief).font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: 75)
-                                .padding(8).background(.white).clipShape(RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Planning brief")
-                            SessionContextComposer(store: store, mentions: store.mentions, destination: plan.session)
+                            PlanningBriefEditor(text: $brief)
+                            SessionContextComposer(store: store, mentions: store.mentions, destination: plan.session, text: $brief)
                             Picker("Planning mode", selection: Binding(get: { plan.current.workflow }, set: { store.setPlanMode(id, mode: $0) })) {
                                 ForEach(PlanningMode.allCases, id: \.self) { Text($0.title).tag($0) }
                             }.frame(maxWidth: 300)
@@ -202,7 +269,7 @@ struct PlanningWorkspace: View {
                             }.font(.system(size: 11)).frame(maxWidth: 240) }
                         }.padding(.horizontal, 22).padding(.bottom, 12)
                     } else {
-                        Text(plan.current.brief).font(.system(size: 12)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.bottom, 10)
+                        PlanningBriefText(text: plan.current.brief).id("\(id):\(plan.current.number)").padding(.horizontal, 22).padding(.bottom, 10)
                         if !plan.current.sources.isEmpty {
                             ScrollView(.horizontal) {
                                 HStack {
@@ -254,8 +321,11 @@ struct PlanningWorkspace: View {
             .onChange(of: plan.current.workflow) { _, _ in focusedSlot = nil; section = "Plans" }
             .onChange(of: store.planNavigation) { _, _ in applyCardNavigation() }
             .onDisappear { saveTask?.cancel(); if planning.ticket(id)?.current.number == plan.current.number { planning.edit(id) { $0.brief = brief } } }
+            .planningConfirmation($confirming, running: plan.current.runningTurns, paused: plan.current.state == "paused",
+                restart: restart, cancel: { planning.cancel(id) })
         }
     }
+    private func restart() { planning.restart(id, reviewedUnknown: reviewedUnknown); section = "Plans" }
     private func applyCardNavigation() {
         guard let request = store.planNavigation, request.id == id else { return }
         section = request.section
@@ -347,7 +417,7 @@ struct PlanningWorkspace: View {
                 MessageView(message: Message(id: "\(version.number):\(step.ordinal)", role: "assistant", text: step.output.isEmpty ? live : step.output),
                     metadata: "\(planner.session.provider) · \(planner.model) · \(ModelMenu.effortName(planner.tuning.effort)) effort · \(ModelMenu.speedName(planner.tuning.speed))", fontSize: 12)
             }
-            else { Text(step.state == "pending" ? "Waiting" : step.state.replacingOccurrences(of: "_", with: " ").capitalized).font(.system(size: 11)).foregroundStyle(campMuted) }
+            else { Text(planningStateLabel(step.state)).font(.system(size: 11)).foregroundStyle(campMuted) }
             if !step.error.isEmpty { CampErrorText(step.error, size: 11) }
             if let count = step.usage.outputTokens { Text("\(count.formatted()) output tokens").font(.system(size: 10)).foregroundStyle(campMuted) }
         }
@@ -370,7 +440,7 @@ struct PlanningWorkspace: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Planning history").font(.system(size: 13, weight: .medium))
                 ForEach(plan.versions.reversed()) { version in
-                    DisclosureGroup("Version \(version.number) · \(version.state.replacingOccurrences(of: "_", with: " "))", isExpanded: Binding(get: { expandedVersions.contains(version.number) }, set: { expanded in if expanded { expandedVersions.insert(version.number) } else { expandedVersions.remove(version.number) } })) {
+                    DisclosureGroup("Version \(version.number) · \(planningStateLabel(version.state))", isExpanded: Binding(get: { expandedVersions.contains(version.number) }, set: { expanded in if expanded { expandedVersions.insert(version.number) } else { expandedVersions.remove(version.number) } })) {
                         VStack(alignment: .leading, spacing: 18) {
                             Text(version.brief).font(.system(size: 12)).textSelection(.enabled)
                             ForEach(version.planners, id: \.session.id) { planner in Text("\(planner.session.provider) · \(planner.model) · \(ModelMenu.effortName(planner.tuning.effort)) effort · \(ModelMenu.speedName(planner.tuning.speed))").font(.system(size: 10)).foregroundStyle(campMuted) }
@@ -379,7 +449,7 @@ struct PlanningWorkspace: View {
                     }
                 }
                 ForEach((plan.implementations ?? []).reversed()) { execution in
-                    DisclosureGroup("Implementation · \(execution.executor.session.provider) · \(execution.state)") {
+                    DisclosureGroup("Implementation · \(execution.executor.session.provider) · \(planningStateLabel(execution.state))") {
                         ForEach(execution.messages) { MessageView(message: $0, provider: execution.executor.session.provider) }
                     }
                 }
@@ -389,27 +459,34 @@ struct PlanningWorkspace: View {
         VStack(alignment: .leading, spacing: 10) {
             if !planning.error.isEmpty { CampErrorText(planning.error, size: 11) }
             if plan.current.state == "needs_review" {
-                Text("An earlier provider turn may have completed. Review its history before starting over; a new revision uses allowance again.").font(.system(size: 11)).foregroundStyle(campMuted)
+                Text("An earlier provider turn may have completed. Review its history before you start a new revision, which uses allowance again.").font(.system(size: 11)).foregroundStyle(campMuted)
                 Toggle("I have reviewed the unconfirmed turn", isOn: $reviewedUnknown).toggleStyle(.checkbox).font(.system(size: 11))
             }
             HStack {
                 if plan.current.editable {
                     Toggle(plan.current.workflow.budgetLabel, isOn: Binding(get: { plan.current.budgetPolicy == "calls" }, set: { value in planning.edit(id) { $0.budgetPolicy = value ? "calls" : "strict_tokens" } }))
                         .toggleStyle(.checkbox).font(.system(size: 11))
-                } else { Text(plan.current.state == "running" ? "Planning continues while you browse" : plan.current.state.replacingOccurrences(of: "_", with: " ").capitalized).font(.system(size: 11)).foregroundStyle(campMuted) }
+                } else { Text(plan.current.state == "running" ? "Planning continues while you browse" : planningStateLabel(plan.current.state)).font(.system(size: 11)).foregroundStyle(campMuted) }
                 Spacer()
                 if plan.current.state == "ready" && plan.current.workflow == .single && section == "Plans" {
                     implementationLink(plan)
                 }
                 if plan.current.editable || plan.current.state == "paused" {
+                    let requirement = plan.current.workflow.startRequirement(brief: plan.current.editable ? brief : plan.current.brief, budgetPolicy: plan.current.budgetPolicy)
+                    if let requirement { Text(requirement).font(.system(size: 11)).foregroundStyle(campMuted) }
                     Button(plan.current.state == "paused" ? "Resume" : "Start") {
                         saveTask?.cancel()
                         if plan.current.editable && !planning.edit(id, { $0.brief = brief }) { return }
                         planning.start(id, sources: store.mentions.references(for: id))
-                    }.buttonStyle(.borderedProminent).tint(campGreen).disabled(plan.current.budgetPolicy != "calls" || brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }.buttonStyle(.borderedProminent).tint(campGreen).disabled(requirement != nil)
                 }
                 if plan.current.state == "running" { Button("Pause") { planning.pause(id) } }
-                if ["running", "paused"].contains(plan.current.state) { Button("Cancel", role: .destructive) { planning.cancel(id) } }
+                if plan.current.stopsWork { Button("Cancel planning", role: .destructive) { confirming = .cancel } }
+                if ["needs_review", "failed", "cancelled"].contains(plan.current.state) {
+                    if section != "History" { Button("Review history") { section = "History" } }
+                    Button("Start new revision", action: restart).buttonStyle(.borderedProminent).tint(campGreen)
+                        .disabled(plan.current.state == "needs_review" && !reviewedUnknown)
+                }
             }
             Text("CLI token totals are reported when available; the turn limit is not a hard token or cost ceiling").font(.system(size: 10)).foregroundStyle(campMuted)
         }.padding(22)

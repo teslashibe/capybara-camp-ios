@@ -7,9 +7,68 @@ enum PlanningMode: String, Codable, CaseIterable, Sendable {
     var plannerCount: Int { self == .single ? 1 : 2 }
     var turnLimit: Int { self == .single ? 1 : 5 }
     var resultOrdinal: Int { turnLimit - 1 }
-    var budgetLabel: String { self == .single ? "Limit to one turn" : "Limit to five turns" }
+    var budgetLabel: String { self == .single ? "Stop after one turn" : "Stop after five turns" }
+    // What still blocks Start, worded for the hint beside the button.
+    func startRequirement(brief: String, budgetPolicy: String) -> String? {
+        if brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Write a brief to start" }
+        if brief.utf8.count > 8192 { return "Shorten the brief to 8 KB to start" }
+        if budgetPolicy != "calls" { return "Turn on “\(budgetLabel)” to start" }
+        return nil
+    }
     func accepts(_ providers: [String]) -> Bool {
         providers.count == plannerCount && Set(providers).count == plannerCount && providers.allSatisfy { ["Codex", "Claude"].contains($0) }
+    }
+}
+
+// One set of plain, sentence-case words for saved plan, step and
+// implementation states, so no raw state string reaches a label.
+func planningStateLabel(_ state: String) -> String {
+    switch state {
+    case "pending": return "Waiting"
+    case "pending_approval": return "Waiting for approval"
+    case "starting", "claimed": return "Starting"
+    case "started": return "Running"
+    case "cancel_requested": return "Stopping"
+    case "unknown", "outcome_unknown": return "Unconfirmed"
+    default:
+        let words = state.replacingOccurrences(of: "_", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+}
+
+// A started brief shows three lines until expanded; past that it gets a
+// Show full brief control.
+func planningBriefIsLong(_ text: String) -> Bool {
+    text.count > 240 || text.split(separator: "\n", omittingEmptySubsequences: false).count > 3
+}
+
+// The brief's size once it nears the 8 KB limit both planners enforce.
+func planningBriefSize(_ text: String) -> String? {
+    let bytes = text.utf8.count
+    guard bytes >= 7 * 1024 else { return nil }
+    return "\((Double(bytes) / 1024).formatted(.number.precision(.fractionLength(1)))) of 8 KB"
+}
+
+// Confirmation copy for planning actions that stop provider work or discard
+// a draft. Each message names what stops and what is kept.
+enum PlanningConfirmation {
+    static func cancelMessage(running: Int, paused: Bool) -> String {
+        stopping(running: running, paused: paused) + ". Finished turns stay in history, and you can start a new revision later."
+    }
+    static func restartMessage(running: Int, paused: Bool) -> String {
+        stopping(running: running, paused: paused) + ". This version stays in history, and the new revision starts as a draft with the same brief."
+    }
+    static func deleteDraftMessage(pending: Bool, restart: Bool) -> String {
+        if pending { return "This plan is waiting to sync. Camp cancels it as soon as it arrives." }
+        if restart { return "Discards this new revision. The current plan and its history stay in Camp." }
+        return "Removes the title, brief and planner choices. This can't be undone."
+    }
+    static func withdrawMessage(approved: Bool) -> String {
+        (approved ? "The approved implementation won't start" : "The executor's owner can no longer approve it") + ", and the plan's creator can send a new request."
+    }
+    private static func stopping(running: Int, paused: Bool) -> String {
+        if running > 0 { return "Stops \(running) running \(running == 1 ? "turn" : "turns")" }
+        return paused ? "Ends the paused plan" : "Stops the remaining turns"
     }
 }
 
@@ -37,7 +96,9 @@ struct LocalPlanVersion: Codable, Equatable, Identifiable {
     var brief: String
     var planners: [LocalPlanner]
     var sources: [SessionReference] = []
-    var budgetPolicy = "strict_tokens"
+    // The turn limit is the only policy these CLI logins can enforce, so new
+    // plans start with it on.
+    var budgetPolicy = "calls"
     var mergeSlot = 0
     var state = "draft"
     var steps: [LocalPlanStep] = []
@@ -46,6 +107,9 @@ struct LocalPlanVersion: Codable, Equatable, Identifiable {
     var id: Int { number }
     var completedCount: Int { steps.filter { $0.state == "completed" }.count }
     var editable: Bool { state == "draft" && steps.isEmpty }
+    // Cancelling or restarting stops provider work only in these states.
+    var stopsWork: Bool { ["running", "paused"].contains(state) }
+    var runningTurns: Int { steps.filter { ["starting", "running"].contains($0.state) }.count }
 
     func prompt(for ordinal: Int) -> String {
         let intro = "Plan the following feature. Do not execute project changes. Keep the response concise, under 900 words.\n\nBrief:\n" + brief
@@ -223,7 +287,7 @@ struct LocalPlan: Codable, Equatable, Identifiable {
     }
     func start(_ id: String, sources: [SessionReference]? = nil) {
         guard let plan = ticket(id), ["draft", "paused"].contains(plan.current.state) else { return }
-        guard plan.current.budgetPolicy == "calls" else { error = "These CLI logins cannot enforce a hard token ceiling. Choose the turn limit to continue."; return }
+        guard plan.current.budgetPolicy == "calls" else { error = "These CLI logins can't enforce a token ceiling. Turn on “\(plan.current.workflow.budgetLabel)” to start"; return }
         guard !plan.current.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, plan.current.brief.utf8.count <= 8192 else {
             error = "Write a planning brief under 8 KB"; return
         }

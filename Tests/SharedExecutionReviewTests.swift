@@ -90,6 +90,18 @@ struct ExecutionReviewClient: CampPublishingTransport {
         preconditionFailure(label)
     }
     @MainActor static func main() async throws {
+        // The step row names who acts next at each of the three steps.
+        let choosing = SharedExecutionProgress(requested: false, stale: false, approvalState: nil, isCreator: true, isOwner: false, ownerName: "Owner")
+        precondition(choosing.step == 0 && choosing.note.contains("send it to its owner for approval"))
+        precondition(SharedExecutionProgress(requested: false, stale: false, approvalState: nil, isCreator: false, isOwner: false, ownerName: "Owner").note == "Waiting for the plan's creator to choose an executor")
+        let waiting = SharedExecutionProgress(requested: true, stale: false, approvalState: "pending", isCreator: true, isOwner: false, ownerName: "Owner")
+        precondition(waiting.step == 1 && waiting.note == "Waiting for Owner to approve")
+        precondition(SharedExecutionProgress(requested: true, stale: false, approvalState: "pending", isCreator: false, isOwner: true, ownerName: "You").note.hasPrefix("Your approval is needed"))
+        precondition(SharedExecutionProgress(requested: true, stale: false, approvalState: "approved", isCreator: true, isOwner: false, ownerName: "Owner").step == 2)
+        precondition(SharedExecutionProgress(requested: true, stale: true, approvalState: nil, isCreator: true, isOwner: false, ownerName: "Owner").step == 0, "A stale request must send the creator back to choosing")
+        precondition(SharedExecutionProgress.steps == ["Choose executor", "Owner approves", "Start"])
+        precondition(PlanningConfirmation.withdrawMessage(approved: true).hasPrefix("The approved implementation won't start"))
+        precondition(PlanningConfirmation.withdrawMessage(approved: false).hasPrefix("The executor's owner can no longer approve it"))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("shared-execution-review-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let creator = CloudActor(userId: UUID().uuidString, deviceId: UUID().uuidString, email: "creator@example.com", name: "Creator")

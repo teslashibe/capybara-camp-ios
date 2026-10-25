@@ -71,7 +71,7 @@ struct ImplementationStatusView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Label("Plan approved · Version \(execution.planVersion)", systemImage: "checkmark")
-                    Text(execution.state == "complete" ? "Ready to review" : execution.state.replacingOccurrences(of: "_", with: " ").capitalized)
+                    Text(execution.state == "complete" ? "Ready to review" : planningStateLabel(execution.state))
                     Spacer()
                     Button("View plan and history") { store.reviewingPlan = id }
                 }

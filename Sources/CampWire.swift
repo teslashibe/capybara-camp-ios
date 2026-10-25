@@ -253,7 +253,7 @@ struct CloudPlannerInput: Codable, Equatable, Sendable {
 struct CloudPlanningInput: Codable, Equatable, Sendable {
     var title: String; var projectId: String; var brief: String; var shared: Bool
     var planners: [CloudPlannerInput]; var sources: [CloudSourceRef] = []
-    var budgetPolicy = "strict_tokens"; var mergeSlot = 0; var start = true
+    var budgetPolicy = "calls"; var mergeSlot = 0; var start = true
     var mode: PlanningMode? = nil
     var quotedSourceIds: [String]? = nil
     var quotedSourceVersion: Int? = nil

@@ -9,6 +9,10 @@ struct PlanningLocationLabel: View {
     }
 }
 
+// Camp plans start private, so labels follow the share setting instead of
+// calling every Camp plan shared.
+func planPrivacyLabel(_ shared: Bool) -> String { shared ? "Shared with Camp" : "Private to you" }
+
 extension CampStore {
     func newSharedPlan(mode: PlanningMode = .single) {
         guard let scope = cloud.scope, let project = cloud.projects.first(where:{ !$0.isArchived && "cloud:"+$0.id==projectFilter }) ?? cloud.projects.first(where:{ !$0.isArchived }) else { banner = "Connect to a Camp and add a project first"; return }
@@ -43,11 +47,11 @@ extension CampStore {
         let names = Dictionary(uniqueKeysWithValues: cloud.projects.map { ($0.id, $0.name) })
         let replacing = Set(sharedPlanning.drafts.compactMap(\.restartPlanID))
         var values = sharedPlanning.drafts.map { value in
-            CampSession(id: "camp-plan-draft:" + value.id, sessionID: value.id, provider: "Planning", sourceID: "camp-planning", sourceLabel: "Shared Camp",
+            CampSession(id: "camp-plan-draft:" + value.id, sessionID: value.id, provider: "Planning", sourceID: "camp-planning", sourceLabel: planPrivacyLabel(value.input.shared),
                 root: "", title: value.input.title, cwd: names[value.input.projectId] ?? "Shared project", updated: value.updatedAt.timeIntervalSince1970, path: "", accountID: cloud.scope?.userId ?? "", archived: false)
         }
         values += sharedPlanning.tickets.filter { !replacing.contains($0.id) }.map { value in
-            CampSession(id: "camp-plan:" + value.id, sessionID: value.id, provider: value.implementation?.provider ?? "Planning", sourceID: "camp-planning", sourceLabel: "Shared Camp",
+            CampSession(id: "camp-plan:" + value.id, sessionID: value.id, provider: value.implementation?.provider ?? "Planning", sourceID: "camp-planning", sourceLabel: planPrivacyLabel(value.shared),
                 root: "", title: value.title, cwd: names[value.projectId] ?? "Shared project", updated: value.updatedAt.timeIntervalSince1970, path: "", accountID: value.implementation?.ownerUserId ?? value.creatorUserId, archived: false, model: value.implementation?.model ?? "")
         }
         let prior = Set(sessions.filter(\.isSharedPlan).map(\.id)), current = Set(values.map(\.id))
@@ -112,11 +116,12 @@ struct SharedPlanningCard: View {
     var body: some View {
         let id = session.sessionID, draft = planning.draft(id), ticket = planning.tickets.first { $0.id == id }
         let mode = draft?.input.workflow ?? ticket?.workflow ?? .comparison
+        let shared = draft?.input.shared ?? ticket?.shared ?? false
         CampTaskCard(store: store, session: session) {
             HStack {
                 CampCardProvider(provider: ticket?.implementation?.provider ?? "Planning")
                 Spacer()
-                Image(systemName: "person.2").font(.system(size: 10)).foregroundStyle(campMuted).help("Shared Camp")
+                Image(systemName: shared ? "person.2" : "lock").font(.system(size: 10)).foregroundStyle(campMuted).help(planPrivacyLabel(shared)).accessibilityLabel(planPrivacyLabel(shared))
                 Menu { Button("Open plan") { store.open(session) };ProjectAssignmentMenu(store:store,session:session) } label: { Image(systemName: "ellipsis").foregroundStyle(campMuted).frame(width: 28, height: 28) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Plan actions for \(session.title)")
             }
@@ -147,7 +152,7 @@ struct SharedPlanningCard: View {
             HStack(spacing: 6) {
                 if ticket?.stage == .progress || planning.pending(id) { ProgressView().controlSize(.mini).frame(width: 12, height: 12) }
                 else { Image(systemName: ticket?.state == "ready" ? "checkmark" : "circle").font(.system(size: 8)) }
-                Text(draft?.cancelRequested == true ? "Cancellation waiting to sync" : planning.pending(id) ? "Waiting to sync" : ticket?.implementation?.statusLabel ?? (ticket?.state == "ready" ? "Plan ready to review" : "\(ticket?.completed ?? 0) of \(mode.turnLimit) · \(ticket?.state ?? "draft")"))
+                Text(draft?.cancelRequested == true ? "Cancellation waiting to sync" : planning.pending(id) ? "Waiting to sync" : ticket?.implementation?.statusLabel ?? (ticket?.state == "ready" ? "Plan ready to review" : "\(ticket?.completed ?? 0) of \(mode.turnLimit) · \(planningStateLabel(ticket?.state ?? "draft"))"))
                     .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
             }
         } actions: {
@@ -167,6 +172,7 @@ struct SharedPlanningWorkspace: View {
     @State private var section = "Plans"
     @State private var focusedSlot: Int?
     @State private var destination: PlanningDestinationRequest?
+    @State private var confirmingDelete = false
     var body: some View {
         if let draft = planning.draft(id) {
             HStack(spacing: 0) {
@@ -179,14 +185,14 @@ struct SharedPlanningWorkspace: View {
                     HStack {
                         ProviderBadge(provider: "Planning")
                         Text(draft.input.workflow.title).font(.system(size: 12, weight: .medium))
-                        Text("Shared Camp").foregroundStyle(campMuted)
+                        Text(planPrivacyLabel(draft.input.shared)).foregroundStyle(campMuted)
                         Spacer()
                         Button { store.view = "Board" } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }.buttonStyle(.plain).help("Back to board").accessibilityLabel("Back to board")
                     }
                     TextField("Plan title", text: Binding(get: { planning.draft(id)?.input.title ?? "" }, set: { value in planning.edit(id) { $0.title = String(value.prefix(120)) } })).accessibilityLabel("Plan title").disabled(planning.pending(id) || draft.restartPlanID != nil)
-                    TextEditor(text: Binding(get: { planning.draft(id)?.input.brief ?? "" }, set: { value in planning.edit(id) { $0.brief = value } }))
-                        .font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: 90).padding(8).background(.white).clipShape(RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Planning brief").disabled(planning.pending(id))
-                    if let destination = store.selected { SessionContextComposer(store: store, mentions: store.mentions, destination: destination).disabled(planning.pending(id)) }
+                    let brief = Binding(get: { planning.draft(id)?.input.brief ?? "" }, set: { value in planning.edit(id) { $0.brief = value } })
+                    PlanningBriefEditor(text: brief, height: 90).disabled(planning.pending(id))
+                    if let destination = store.selected { SessionContextComposer(store: store, mentions: store.mentions, destination: destination, text: brief).disabled(planning.pending(id)) }
                     if let quotes = draft.quotedSources, !quotes.isEmpty {
                         ScrollView(.horizontal) {
                             HStack {
@@ -248,13 +254,22 @@ struct SharedPlanningWorkspace: View {
                     }
                     if !planning.error.isEmpty { CampErrorText(planning.error, size: 11) }
                     HStack {
-                        Text(planning.pending(id) ? "Waiting to sync" : "CLI token totals are reported when available; the turn limit is not a hard token or cost ceiling").font(.system(size: 10)).foregroundStyle(campMuted)
+                        Button(planning.pending(id) ? "Cancel planning" : "Delete draft", role: .destructive) { confirmingDelete = true }
                         Spacer()
-                        Button("Cancel") { Task { await planning.cancelDraft(id) } }
+                        let requirement = planning.pending(id) ? nil : draft.input.workflow.startRequirement(brief: draft.input.brief, budgetPolicy: draft.input.budgetPolicy)
+                        if let requirement { Text(requirement).font(.system(size: 11)).foregroundStyle(campMuted) }
+                        Button("Close") { store.view = "Board" }
                         Button("Start") { store.startSharedPlan(id) }.buttonStyle(.borderedProminent).tint(campGreen)
-                            .disabled(planning.pending(id) || planning.executionNeedsReview(draft) || draft.input.budgetPolicy != "calls" || draft.input.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(planning.pending(id) || planning.executionNeedsReview(draft) || requirement != nil)
                     }
+                    Text(planning.pending(id) ? "Waiting to sync" : "CLI token totals are reported when available; the turn limit is not a hard token or cost ceiling").font(.system(size: 10)).foregroundStyle(campMuted)
                 }.padding(22).disabled(planning.pending(id) && draft.cancelRequested)
+                    .confirmationDialog(planning.pending(id) ? "Cancel this plan?" : "Delete this draft?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                        Button(planning.pending(id) ? "Cancel planning" : "Delete draft", role: .destructive) { Task { await planning.cancelDraft(id) } }
+                        Button(planning.pending(id) ? "Keep planning" : "Keep draft", role: .cancel) {}
+                    } message: {
+                        Text(PlanningConfirmation.deleteDraftMessage(pending: planning.pending(id), restart: draft.restartPlanID != nil))
+                    }
             }.disabled(!planning.ready).onChange(of: draft.input.workflow) { _, _ in focusedSlot = nil }
                 .onAppear { applyCardNavigation() }.onChange(of: store.planNavigation) { _, _ in applyCardNavigation() }
                 .sheet(item: $destination) { value in PlanningDestinationView(store: store, request: value).campWindowBehavior() }

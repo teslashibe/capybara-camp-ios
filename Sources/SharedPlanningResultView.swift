@@ -12,6 +12,7 @@ struct SharedPlanningResultView: View {
     @State private var showingSharedImplementation = false
     @StateObject private var executionReview: SharedExecutionReview
     @State private var showingExecutionSetup = false
+    @State private var confirming: PlanningAction?
     init(store: CampStore, result: CloudPlanningResult) {
         self.store = store; self.cloud = store.cloud; self.result = result; self.sharedPlanning = store.sharedPlanning
         _implementationHistory = StateObject(wrappedValue: ImportedImplementationHistory(planning: store.sharedPlanning))
@@ -26,9 +27,9 @@ struct SharedPlanningResultView: View {
             Divider()
             VStack(alignment: .leading, spacing: 14) {
                 header
-                Text(result.version.brief).font(.system(size: 12)).textSelection(.enabled).lineLimit(4)
+                PlanningBriefText(text: result.version.brief).id("\(result.id):\(result.version.version)")
                 if let imported = result.version.imported {
-                    Label("Imported history · " + imported.state.replacingOccurrences(of: "_", with: " "), systemImage: "tray.and.arrow.down")
+                    Label("Imported history · " + planningStateLabel(imported.state), systemImage: "tray.and.arrow.down")
                         .font(.system(size: 11)).foregroundStyle(campMuted)
                         .help("Saved local results. Importing did not run the providers")
                 }
@@ -36,19 +37,21 @@ struct SharedPlanningResultView: View {
                 PlanningStageBar(mode: result.version.workflow, section: $section, completed: completedStages, canImplement: canOpenImplementation, showImplementation: canOpenImplementation)
                 resultContent
                 HStack {
-                    Text("\(result.version.steps.filter { $0.state == "completed" }.count) of \(result.version.workflow.turnLimit) · \(result.version.state.replacingOccurrences(of: "_", with: " "))").font(.system(size: 11)).foregroundStyle(campMuted)
+                    Text("\(result.version.steps.filter { $0.state == "completed" }.count) of \(result.version.workflow.turnLimit) · \(planningStateLabel(result.version.state))").font(.system(size: 11)).foregroundStyle(campMuted)
                     Spacer()
                     if result.creatorUserId == store.cloud.scope?.userId,
                        result.version.imported == nil, result.activeVersion == result.version.version {
                         if result.version.state == "running" { Button("Pause") { Task { await store.sharedPlanning.act("pause", on: result) } } }
                         if result.version.state == "paused" { Button("Resume") { Task { await store.sharedPlanning.act("resume", on: result) } } }
                         if result.version.state == "draft" { Button("Start") { Task { await store.sharedPlanning.act("start", on: result) } } }
-                        if ["running", "paused", "needs_review"].contains(result.version.state) { Button("Cancel", role: .destructive) { Task { await store.sharedPlanning.act("cancel", on: result) } } }
+                        if ["running", "paused", "needs_review"].contains(result.version.state) { Button("Cancel planning", role: .destructive) { confirming = .cancel } }
                     }
                 }.disabled(store.sharedPlanning.pending(result.id))
                 if !store.sharedPlanning.error.isEmpty { CampErrorText(store.sharedPlanning.error, size: 11) }
             }.padding(22).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .planningConfirmation($confirming, running: result.version.steps.filter { ["claimed", "started"].contains($0.state) }.count,
+            paused: result.version.state == "paused") { Task { await store.sharedPlanning.act("cancel", on: result) } }
     }
     private var header: some View {
                 HStack {
@@ -233,7 +236,7 @@ private struct SharedPlanningLiveStep: View {
             if live.messages.isEmpty {
                 HStack {
                     if ["started", "claimed"].contains(step.state) { ProgressView().controlSize(.small) }
-                    Text(step.state.replacingOccurrences(of: "_", with: " ")).font(.caption).foregroundStyle(campMuted)
+                    Text(planningStateLabel(step.state)).font(.caption).foregroundStyle(campMuted)
                 }
             } else {
                 ForEach(live.messages) { message in

@@ -1,6 +1,27 @@
 import Foundation
 import SwiftUI
 
+// The three steps of a shared implementation and who has to act next: the
+// plan's creator sends an executor for approval, the executor's owner
+// approves, then either of them starts it.
+struct SharedExecutionProgress: Equatable {
+    static let steps = ["Choose executor", "Owner approves", "Start"]
+    var step: Int
+    var note: String
+    init(requested: Bool, stale: Bool, approvalState: String?, isCreator: Bool, isOwner: Bool, ownerName: String) {
+        if !requested || stale {
+            step = 0
+            note = stale ? "" : isCreator ? "Choose an executor and send it to its owner for approval" : "Waiting for the plan's creator to choose an executor"
+        } else if approvalState == "approved" {
+            step = 2
+            note = "Approved · Ready to start"
+        } else {
+            step = 1
+            note = isOwner ? "Your approval is needed before the implementation can start" : "Waiting for \(ownerName) to approve"
+        }
+    }
+}
+
 @MainActor final class SharedExecutionReview: ObservableObject {
     @Published private(set) var status: SharedExecutionStatus?
     @Published private(set) var approval: SharedExecutionApproval?

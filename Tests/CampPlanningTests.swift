@@ -98,9 +98,18 @@ actor SharedPlanFixture: CampPublishingTransport {
         try await eventually("Queued cancellation was lost") { await api.snapshot().0?.version.state == "cancelled" && !manager.pending(cancelling) }
         check(manager.draft(cancelling) == nil)
 
+        // Delete draft removes an unsent draft outright; the dialog names what is lost.
+        let unsent = try await manager.newDraft(input: input)
+        await manager.cancelDraft(unsent)
+        check(manager.draft(unsent) == nil && !manager.pending(unsent), "Delete draft kept an unsent draft")
+        check(PlanningConfirmation.deleteDraftMessage(pending: false, restart: false).hasPrefix("Removes the title, brief and planner choices"))
+        check(PlanningConfirmation.deleteDraftMessage(pending: false, restart: true).contains("current plan and its history stay in Camp"))
+        check(PlanningConfirmation.deleteDraftMessage(pending: true, restart: false).contains("waiting to sync"))
+
         let cancelled = await api.snapshot().0!
         try await manager.restartDraft(cancelled)
-        manager.edit(cancelled.id) { $0.brief = "A new version with retained history"; $0.budgetPolicy = "calls" }
+        check(manager.draft(cancelled.id)?.input.budgetPolicy == "calls", "A restarted shared plan dropped its turn limit")
+        manager.edit(cancelled.id) { $0.brief = "A new version with retained history" }
         await manager.start(cancelled.id, sources: [])
         try await eventually("Restart did not preserve ticket identity") { await api.snapshot().0?.version.version == 2 && manager.draft(cancelled.id) == nil }
         check(await api.snapshot().0?.id == cancelled.id)

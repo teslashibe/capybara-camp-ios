@@ -1659,8 +1659,8 @@ struct RootView: View {
                     Button("Plan on this Mac", systemImage: "lightbulb") { store.newPlan(mode: .single, location: "Local") }
                     Button("Plan with comparison", systemImage: "bubble.left.and.bubble.right") { store.newPlan(mode: .comparison) }
                     Divider()
-                    Button("Plan in shared Camp", systemImage: "person.2") { store.newSharedPlan(mode: .single) }.disabled(!store.sharedPlanning.ready || store.cloud.projects.isEmpty)
-                    Button("Compare in shared Camp", systemImage: "person.2") { store.newSharedPlan(mode: .comparison) }.disabled(!store.sharedPlanning.ready || store.cloud.projects.isEmpty)
+                    Button("Plan in Camp", systemImage: "person.2") { store.newSharedPlan(mode: .single) }.disabled(!store.sharedPlanning.ready || store.cloud.projects.isEmpty)
+                    Button("Compare in Camp", systemImage: "person.2") { store.newSharedPlan(mode: .comparison) }.disabled(!store.sharedPlanning.ready || store.cloud.projects.isEmpty)
                 } label: { Text("Plan") } primaryAction: { store.newPlan(mode: .single) }
                     .disabled(store.creatingPlan)
                 if store.creatingPlan { ProgressView().controlSize(.small).accessibilityLabel("Preparing planning defaults") }
