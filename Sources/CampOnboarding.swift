@@ -19,6 +19,9 @@ enum CampSetupStep: Int, Codable, CaseIterable {
     var shortTitle: String {
         switch self { case .profiles: return "Sessions"; case .camp: return "Camp"; case .accounts: return "Accounts"; case .git: return "GitHub"; case .project: return "Project"; case .defaults: return "Defaults"; case .ready: return "Ready" }
     }
+    // Cloud accounts and GitHub live on a Camp server. Without a connected
+    // Camp both would only ask to sign in again, so setup steps past them.
+    var needsCamp: Bool { self == .accounts || self == .git }
 }
 
 @MainActor final class CampOnboarding: ObservableObject {
@@ -68,13 +71,17 @@ enum CampSetupStep: Int, Codable, CaseIterable {
         progress.deferred = true
         save(); presented = false
     }
-    func next() {
+    func next(connected: Bool = true) {
         guard !savingProject, step.number < CampSetupStep.allCases.count else { return }
-        step = CampSetupStep.allCases[step.number]; save()
+        var value = CampSetupStep.allCases[step.number]
+        while !connected, value.needsCamp, value.number < CampSetupStep.allCases.count { value = CampSetupStep.allCases[value.number] }
+        step = value; save()
     }
-    func back() {
+    func back(connected: Bool = true) {
         guard !savingProject, step.number > 1 else { return }
-        step = CampSetupStep.allCases[step.number - 2]; save()
+        var value = CampSetupStep.allCases[step.number - 2]
+        while !connected, value.needsCamp, value.number > 1 { value = CampSetupStep.allCases[value.number - 2] }
+        step = value; save()
     }
     func finish() {
         guard step == .ready, !savingProject else { return }
@@ -124,6 +131,8 @@ struct CampOnboardingView: View {
         self.git = git; self.projects = projects; self.notices = notices; defaults = store.executionDefaults
     }
     private var busy: Bool { setup.savingProject || cloud.busy || accounts.working || git.working }
+    // Choosing to keep working locally also skips Accounts and GitHub.
+    private var campConnected: Bool { connectCamp && cloud.signedIn }
     private var canContinue: Bool {
         if busy { return false }
         if setup.step == .camp && connectCamp { return cloud.scope != nil && cloud.status == "Connected to Camp" }
@@ -170,11 +179,11 @@ struct CampOnboardingView: View {
             Divider()
             HStack {
                 if setup.step != .profiles {
-                    Button { setup.back() } label: { Label("Back", systemImage: "chevron.left").frame(minHeight: 24) }.disabled(busy)
+                    Button { setup.back(connected: campConnected) } label: { Label("Back", systemImage: "chevron.left").frame(minHeight: 24) }.disabled(busy)
                 } else { Button("Finish later") { setup.pause() }.disabled(busy) }
                 Spacer()
                 if [.camp, .accounts, .git, .project, .defaults].contains(setup.step) {
-                    Button("Skip this step") { setup.next() }.disabled(busy)
+                    Button("Skip this step") { setup.next(connected: campConnected) }.disabled(busy)
                 }
                 Button(action: advance) {
                     HStack(spacing: 7) {
@@ -273,12 +282,12 @@ struct CampOnboardingView: View {
         if setup.step == .ready {
             setup.finish()
         } else if setup.step == .defaults {
-            if defaults.save(defaultsDraft, for: cloud.scope) { setup.next() }
+            if defaults.save(defaultsDraft, for: cloud.scope) { setup.next(connected: campConnected) }
         } else if setup.step == .project && projectID == "new" {
             Task {
-                if await setup.createProject(name: projectName, repositories: repositories, local: projects) != nil { setup.next() }
+                if await setup.createProject(name: projectName, repositories: repositories, local: projects) != nil { setup.next(connected: campConnected) }
             }
-        } else { setup.next() }
+        } else { setup.next(connected: campConnected) }
     }
 }
 
