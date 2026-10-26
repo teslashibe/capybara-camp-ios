@@ -207,7 +207,7 @@ When a turn ends with a `limit` event:
 6. The queued prompt becomes the prompt from the table above, and the queue runs
    on the new profile. A prompt marked to run alone pauses the queue once it
    starts. A continuation whose profile another turn took meanwhile parks
-   until that profile is free, instead of pausing the queue.
+   until that profile is free, and its queue stays on.
 
 The divider sits just above the message Camp sent on the new account, found by
 its attempt id (`continuationID` in the move record). Claude uses that id as
@@ -285,8 +285,8 @@ it still holds Codex's writer locks, the helper deletes the stripped threads'
 rows from the destination's `thread_items`, `thread_turns`,
 `thread_realtime_items` and `thread_history_projection_state` (tables an older
 Codex lacks are skipped), and Codex projects them again from the rollout on
-the next resume. Without this the chat, which reads that projection, lost the
-reply to the retry.
+the next resume. The chat reads that projection, so without the reset it would
+miss the reply to the retry.
 
 The mechanics are checked against codex 0.163 with a fake endpoint that refuses
 replayed reasoning: the retry continues from the shorter rollout with the

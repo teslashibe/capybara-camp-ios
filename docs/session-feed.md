@@ -102,7 +102,7 @@ On a synthetic fixture with 30,000 Codex threads (8 KB titles) and 120 Claude tr
 
 On the 33,000-session Mac in the research report, the removed scan cost about 1.9 s of helper CPU per run plus about 140 ms to decode 20 MB of JSON in the app, twice a minute.
 
-In the app, `Tests/BoardPerformanceTests.swift` (built with `-O`) merges one diff into 30,000 cards in about 8 ms off the main thread. The assignment and board regroup that follow take about 76 ms on the main thread while a search is active, which is why cards whose time alone moved wait for the one-second slot. The board filters read the store's published values once per update, not once per card, and build a card's lookup key only when an implementation log or a continuation mirror could match it. On the 33,000 real cards in the feed review this cut the main-thread work per update from 59 to 62 ms to about 13 ms, or from 163 to 175 ms to about 104 ms with a search.
+In the app, `Tests/BoardPerformanceTests.swift` (built with `-O`) merges one diff into 30,000 cards in about 8 ms off the main thread. The assignment and board regroup that follow take about 76 ms on the main thread while a search is active, which is why cards whose time alone moved wait for the one-second slot. The board filters read the store's published values once per update and build a card's lookup key only when an implementation log or a continuation mirror could match it. On the 33,000 real cards in the feed review this cut the main-thread work per update from 59 to 62 ms to about 13 ms, or from 163 to 175 ms to about 104 ms with a search.
 
 In the native end-to-end test with the real helper, a written Claude transcript reached the store in 5 to 20 ms and a Codex commit on a held-open connection in 36 to 40 ms.
 
