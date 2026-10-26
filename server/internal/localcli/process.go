@@ -28,6 +28,13 @@ func (a *App) runtimeEnvironment(s Session) []string {
 	for _, key := range []string{"OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL", "CODEX_HOME", "CLAUDE_CONFIG_DIR", providerTokenEnv} {
 		delete(env, key)
 	}
+	// Claude's unattended retry mode waits out a usage limit instead of
+	// failing, so the turn would hang and never report the limit.
+	for key := range env {
+		if strings.HasPrefix(key, "CLAUDE_CODE_RETRY_WATCHDOG") {
+			delete(env, key)
+		}
+	}
 	// Model-run commands can read Codex's own environment, so ambient provider
 	// keys never reach a provider profile's process, nor one whose profile was
 	// removed but whose config still names a provider key variable.
@@ -131,8 +138,20 @@ func (a *App) probe(ctx context.Context, s Session, args []string, timeout time.
 }
 
 func (a *App) probeAt(ctx context.Context, s Session, args []string, timeout time.Duration, cwd string) ([]byte, error) {
+	out, code, err := a.probeExit(ctx, s, args, timeout, cwd)
+	if err == nil && code != 0 {
+		// Stderr may contain login details. Only the caller's fixed, safe
+		// operation error is shown; raw provider output stays out of logs.
+		return nil, errors.New("The provider CLI could not complete the status request")
+	}
+	return out, err
+}
+
+// probeExit also returns the stdout of a CLI that exits non-zero, for status
+// commands that report "signed out" with exit code 1.
+func (a *App) probeExit(ctx context.Context, s Session, args []string, timeout time.Duration, cwd string) ([]byte, int, error) {
 	if len(args) == 0 {
-		return nil, errors.New("Missing provider command")
+		return nil, -1, errors.New("Missing provider command")
 	}
 	env := a.runtimeEnvironment(s)
 	lookup := a.commandPath
@@ -141,13 +160,13 @@ func (a *App) probeAt(ctx context.Context, s Session, args []string, timeout tim
 	}
 	path, err := lookup(args[0], env)
 	if err != nil {
-		return nil, err
+		return nil, -1, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	path, commandArgs, err := a.providerCommand(path, args, cwd, false)
 	if err != nil {
-		return nil, err
+		return nil, -1, err
 	}
 	command := exec.CommandContext(ctx, path, commandArgs...)
 	command.Env = env
@@ -168,15 +187,17 @@ func (a *App) probeAt(ctx context.Context, s Session, args []string, timeout tim
 		_ = killGroup(command.Process.Pid)
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, -1, ctx.Err()
+	}
+	if err != nil && (errors.Is(err, errProcessOutputLimit) || stdout.Len() >= stdout.limit || stderr.Len() >= stderr.limit) {
+		return nil, -1, errProcessOutputLimit
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return stdout.Bytes(), exit.ExitCode(), nil
 	}
 	if err != nil {
-		if errors.Is(err, errProcessOutputLimit) || stdout.Len() >= stdout.limit || stderr.Len() >= stderr.limit {
-			return nil, errProcessOutputLimit
-		}
-		// Stderr may contain login details. Only the caller's fixed, safe
-		// operation error is shown; raw provider output stays out of logs.
-		return nil, errors.New("The provider CLI could not complete the status request")
+		return nil, -1, errors.New("The provider CLI could not complete the status request")
 	}
-	return stdout.Bytes(), nil
+	return stdout.Bytes(), 0, nil
 }

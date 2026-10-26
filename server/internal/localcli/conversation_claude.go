@@ -40,13 +40,15 @@ func claudeTurn(connection turnConnection, request conversationRequest, controls
 		if err := connection.Write(map[string]any{"type": "control_request", "request_id": initialization, "request": map[string]any{"subtype": "initialize", "hooks": nil}}); err != nil {
 			return err
 		}
-	} else if err := user(request.Prompt, uuid.NewString()); err != nil {
+	} else if err := user(request.Prompt, request.AttemptID); err != nil {
 		return err
 	}
 	var pending *claudeSteer
 	text, reportedSpeed := "", ""
 	reported := runtimeSettings{}
 	ready := false
+	// A limit arrives as a synthetic assistant frame, then a failed result.
+	limited, synthetic := false, false
 	for {
 		select {
 		case control := <-controls:
@@ -139,7 +141,7 @@ func claudeTurn(connection turnConnection, request conversationRequest, controls
 					return err
 				}
 			}
-			if err := user(request.Prompt, uuid.NewString()); err != nil {
+			if err := user(request.Prompt, request.AttemptID); err != nil {
 				return err
 			}
 			continue
@@ -233,8 +235,25 @@ func claudeTurn(connection turnConnection, request conversationRequest, controls
 						return err
 					}
 				}
+			case "rate_limit_event":
+				if usage := claudeUsage(event); usage != nil {
+					if err := emit(usage); err != nil {
+						return err
+					}
+				}
 			case "assistant":
 				message := object(event["message"])
+				if event["is_api_error_message"] == true {
+					// Claude's own error text, not a reply from the model.
+					synthetic = synthetic || str(message["model"]) == "<synthetic>" && str(event["error"]) == "rate_limit"
+					if limit := claudeLimit(event, textBlocks(message["content"]), "error", time.Now()); limit != nil {
+						limited = true
+						if err := emit(limit); err != nil {
+							return err
+						}
+						break
+					}
+				}
 				if model := observedModel(message["model"]); model != "" {
 					reported.Model = model
 				}
@@ -293,6 +312,17 @@ func claudeTurn(connection turnConnection, request conversationRequest, controls
 						}
 						if message == "" {
 							message = "Claude did not complete the turn"
+						}
+						if !limited {
+							limit := claudeLimit(event, str(event["result"]), "result", time.Now())
+							if limit == nil {
+								limit = claudeTextLimit(event, synthetic, time.Now())
+							}
+							if limit != nil {
+								if err := emit(limit); err != nil {
+									return err
+								}
+							}
 						}
 						return emit(map[string]any{"type": "error", "message": message})
 					}

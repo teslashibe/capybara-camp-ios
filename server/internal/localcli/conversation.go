@@ -22,6 +22,8 @@ const maxConversationText = 2 << 20
 // ProviderKeyAccount is the Keychain account it came from, which must still
 // be the profile's account. TeammateRequest marks a turn claimed from a shared Camp for someone else,
 // which provider profiles refuse because the owner's key would pay for it.
+// AttemptID is Camp's id for this send. It becomes the provider's user
+// message id, the marker session-move looks for after a usage limit.
 type conversationRequest struct {
 	Session             Session                   `json:"session"`
 	Prompt              string                    `json:"prompt"`
@@ -40,6 +42,7 @@ type conversationRequest struct {
 	ProviderKey         string                    `json:"providerKey,omitempty"`
 	ProviderKeyAccount  string                    `json:"providerKeyAccount,omitempty"`
 	TeammateRequest     bool                      `json:"teammateRequest,omitempty"`
+	AttemptID           string                    `json:"attemptID,omitempty"`
 	grant               *contextGrant
 	provider            *launchProvider
 	inferenceSystem     string
@@ -197,6 +200,11 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 	}
 	if session.Provider != "Codex" && session.Provider != "Claude" || strings.TrimSpace(request.Prompt) == "" || len(request.Prompt) > promptLimit || !validSessionID(session.SessionID) {
 		return errors.New("Choose a session and write a prompt under 64 KB")
+	}
+	if request.AttemptID == "" {
+		request.AttemptID = uuid.NewString()
+	} else if !installUUID(request.AttemptID) {
+		return errors.New("Invalid attempt identity")
 	}
 	if !filepath.IsAbs(session.Root) || !filepath.IsAbs(session.CWD) {
 		return errors.New("Restore the original project and profile before resuming this session")

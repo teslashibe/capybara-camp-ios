@@ -23,6 +23,9 @@ import Foundation
     func emit(_ data: Data) async throws {
         guard !stopped, let value = try JSONSerialization.jsonObject(with: data) as? [String: Any], let kind = value["type"] as? String else { throw CancellationError() }
         if let drainError { throw drainError }
+        // Account limits and usage meters stay on this Mac; the shared stream
+        // carries the turn only.
+        if kind == "limit" || kind == "usage" && value["windows"] != nil { return }
         if kind == "text" {
             guard let next = value["text"] as? String, next.utf8.count <= 2 << 20 else { throw CampCloudError.responseTooLarge }
             pendingText = next

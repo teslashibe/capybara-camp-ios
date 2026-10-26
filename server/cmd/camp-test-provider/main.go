@@ -204,6 +204,8 @@ func run(scenario string, args []string) error {
 		if text(r["mode"]) == "planning" {
 			return auditPlan(i, provider, text(r["prompt"]))
 		}
+		// Subscription accounts report a usage meter during each turn.
+		_ = emit(message{"type": "usage", "provider": provider, "windows": []any{message{"kind": "session", "usedPercent": 12, "windowMinutes": 300, "resetsAt": 1792983187}}, "blocked": false, "warning": false})
 		prompt := strings.ToLower(text(r["prompt"]))
 		if strings.Contains(prompt, "complete") {
 			_ = emit(message{"type": "text", "text": "Synthetic queued response completed"})
