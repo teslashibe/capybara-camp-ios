@@ -790,12 +790,8 @@ func (f *sessionFeed) codex(ctx context.Context, source *feedSource, force bool,
 	}
 }
 
-// path re-reads what one changed path can affect in its profile.
+// path re-reads what one changed path can affect in a settled profile.
 func (f *sessionFeed) path(ctx context.Context, source *feedSource, path string, touched map[string]feedRef) {
-	if !source.settled() {
-		f.reread(ctx, source, touched)
-		return
-	}
 	if source.source.Provider == "Claude" {
 		rel, ok := within(filepath.Join(source.source.Root, "projects"), path)
 		parts := strings.Split(rel, string(filepath.Separator))
@@ -957,7 +953,11 @@ func (f *sessionFeed) apply(ctx context.Context, input feedInput) (map[string]fe
 		source, home := f.route(path)
 		switch {
 		case source != nil && (rescan[source] || moved[source]):
-		case source != nil && source.codex != nil && source.settled():
+		case source != nil && !source.settled():
+			// A profile that failed or changed format is read whole, once.
+			rescan[source] = true
+			f.reread(ctx, source, touched)
+		case source != nil && source.codex != nil:
 			// Archive moves and deletions also change rows; compare them all once.
 			if _, _, ok := codexRolloutOrder(source.source.Root, path); ok {
 				moved[source] = true
