@@ -110,8 +110,8 @@ that won't take a card says why. Once Camp has seen a session's subagents, its
 card shows the count, such as **3 subagents**, and clicking it opens the chat
 on that list.
 
-Send with **Command–Return**. During a local Camp reply, **Command–Return**
-steers it and **Command–Shift–Return** queues the next prompt. Local queues stay paused after a restart until you resume them.
+Send with **Command-Return**. During a local Camp reply, **Command-Return**
+steers it and **Command-Shift-Return** queues the next prompt. Local queues stay paused after a restart until you resume them.
 
 New, renamed and archived sessions appear as Codex and Claude save them,
 usually within a fraction of a second; the first read of a large library takes
@@ -235,7 +235,7 @@ When a Codex or Claude account hits its session or weekly limit during a Camp
 turn, Camp moves the session to the next signed-in account of the same provider
 and keeps going. The card keeps its place, the chat shows one line such as
 "Continued on .codex-pipeline · Weekly limit on .codex until Oct 28, 5:53 PM",
-and the inbox gets a quiet info notice. Queued prompts, permissions and model
+and the inbox gets an info notice that arrives already read. Queued prompts, permissions and model
 choices follow the session. An account that keeps working on credits or paid
 overage isn't treated as blocked. If every account is at its limit, the card
 moves to **Needs you**, says when it resumes, and its queue resumes on its own
@@ -635,16 +635,16 @@ in [releases/](releases/).
 
 ## Source layout
 
-- `Sources/CapybaraCamp.swift` — SwiftUI app and native state
-- `Sources/CampConnection.swift`, `CampHTTP.swift`, `CampCache.swift` — native Camp connection, event stream and durable local cache
-- `Sources/CampCredentials.swift` — origin-bound native Camp device credentials
-- `server/` — Go API, PostgreSQL migrations and permission/lifecycle tests
-- `server/cmd/camp-local/`, `server/internal/localcli/` — bundled Go imports, live observation, conversations, approvals and attached context; [migration status](docs/go-local-helper.md)
-- `deploy/` — public Kubernetes and Hetzner K3s templates
-- `server/cmd/camp-test-provider/`, `Tests/FixtureProcess.swift` — test-only native protocol fixtures
-- `Tests/` — fixture-only tests
-- `docs/index.html` — self-contained setup page with the generated mascot
-- `releases/` — versioned release notes
+- `Sources/CapybaraCamp.swift`: SwiftUI app and native state
+- `Sources/CampConnection.swift`, `CampHTTP.swift`, `CampCache.swift`: native Camp connection, event stream and durable local cache
+- `Sources/CampCredentials.swift`: origin-bound native Camp device credentials
+- `server/`: Go API, PostgreSQL migrations and permission/lifecycle tests
+- `server/cmd/camp-local/`, `server/internal/localcli/`: bundled Go imports, live observation, conversations, approvals and attached context; [migration status](docs/go-local-helper.md)
+- `deploy/`: public Kubernetes and Hetzner K3s templates
+- `server/cmd/camp-test-provider/`, `Tests/FixtureProcess.swift`: test-only native protocol fixtures
+- `Tests/`: fixture-only tests
+- `docs/index.html`: self-contained setup page with the generated mascot
+- `releases/`: versioned release notes
 
 The capybara mascot was generated with an image-generation tool; its brief is in `Resources/logo-prompt.txt`. Capybara Camp is independent of OpenAI and Anthropic.
 

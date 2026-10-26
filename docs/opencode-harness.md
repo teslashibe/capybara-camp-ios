@@ -299,7 +299,7 @@ All requests send `Authorization: Basic base64("opencode:<password>")` and `x-op
      "title": "Ask about the login redirect",
      "location": {"directory": "/Users/me/code/app"},
      "agent": "build",
-     "model": {"id": "z-ai/glm-5.2", "providerID": "openrouter", "variant": "high"},
+     "model": {"id": "vendor/model-id", "providerID": "openrouter", "variant": "high"},
      "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
      "metadata": {"capybara": {"owner": "camp", "mode": "chat"}}
    }
@@ -536,7 +536,7 @@ Camp-managed OpenCode profiles, with keys in Camp's Keychain like the Codex prov
 
 ```json
 {"version": 1, "fetchedAt": 1792943477, "opencode": "2.1.4",
- "models": [{"id": "openrouter/z-ai/glm-5.2", "label": "GLM 5.2", "efforts": ["low", "medium", "high"], "defaultEffort": ""}]}
+ "models": [{"id": "openrouter/vendor/model-id", "label": "Model name", "efforts": ["low", "medium", "high"], "defaultEffort": ""}]}
 ```
 
 It is written from `GET /api/model` (`Model.Info {id, modelID, providerID, name, variants[], enabled, status, ...}`) by every Camp turn's server, and by a new helper action `opencode-models` that Swift calls when an OpenCode model menu opens and the cache is missing or older than an hour. The list keeps enabled models of providers with credentials, puts models already used in this root first (from `session_v2.model`), always includes the session's own model, and stops at 60 entries; OpenRouter alone lists hundreds. Efforts are the variants that fall in Camp's effort vocabulary. Speeds are `standard` only. `capabilitiesFor` (`models.go:104`) reads the same cache.
