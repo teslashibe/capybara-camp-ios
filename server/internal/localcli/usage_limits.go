@@ -156,10 +156,27 @@ func (c *codexLimits) update(params map[string]any) map[string]any {
 	return usageEvent("Codex", windows, blocked, false)
 }
 
+// codexCovered is true when credits keep the account working past its plan
+// windows: the snapshot's credits are unlimited or have a balance.
+func codexCovered(buckets map[string]map[string]any) bool {
+	for id, snapshot := range buckets {
+		credits := object(snapshot["credits"])
+		if id != "codex" && id != "gpt-reserve" || credits == nil {
+			continue
+		}
+		if credits["hasCredits"] == true || credits["unlimited"] == true {
+			return true
+		}
+	}
+	return false
+}
+
 // codexWindows reads app-server RateLimitSnapshot objects (camelCase).
-// Buckets other than "codex" are model-specific limits.
+// Buckets other than "codex" are model-specific limits. A full window does
+// not block an account whose credits cover the work; spent workspace credits
+// always do.
 func codexWindows(buckets map[string]map[string]any) ([]usageWindow, bool) {
-	windows, blocked := []usageWindow{}, false
+	windows, blocked, covered := []usageWindow{}, false, codexCovered(buckets)
 	ids := make([]string, 0, len(buckets))
 	for id := range buckets {
 		ids = append(ids, id)
@@ -185,9 +202,10 @@ func codexWindows(buckets map[string]map[string]any) ([]usageWindow, bool) {
 				}
 			}
 			windows = append(windows, w)
-			blocked = blocked || !model && used >= 100
+			blocked = blocked || !model && !covered && used >= 100
 		}
-		blocked = blocked || !model && str(snapshot["rateLimitReachedType"]) != ""
+		reached := str(snapshot["rateLimitReachedType"])
+		blocked = blocked || !model && reached != "" && (!covered || strings.HasPrefix(reached, "workspace_"))
 	}
 	return windows, blocked
 }
@@ -422,7 +440,8 @@ var claudeWindowMinutes = map[string]int64{"five_hour": 300, "seven_day": 10080,
 
 // claudeUsage turns a rate_limit_event into the usage meter. utilization is a
 // fraction here. Rejected while paid overage is in use is not blocked: the
-// work continues on credits.
+// work continues on credits. Nor is a rejection by one model's own window:
+// other models still run on the account.
 func claudeUsage(event map[string]any) map[string]any {
 	info := object(event["rate_limit_info"])
 	if info == nil {
@@ -459,7 +478,7 @@ func claudeUsage(event map[string]any) map[string]any {
 		add(str(info["rateLimitType"]), info["utilization"], info["resetsAt"])
 	}
 	status := str(info["status"])
-	blocked := status == "rejected" && info["isUsingOverage"] != true
+	blocked := status == "rejected" && info["isUsingOverage"] != true && claudeLimitKinds[str(info["rateLimitType"])] != "model"
 	if len(windows) == 0 && status == "" {
 		return nil
 	}

@@ -52,16 +52,19 @@ func runUsageCodexFixture() {
 				_ = encoder.Encode(map[string]any{"id": request["id"], "error": map[string]any{"code": -32600, "message": "codex account authentication required to read rate limits"}})
 				continue
 			}
-			used, allowed, reached := 26, true, any(nil)
+			used, allowed, reached, credits := 26, true, any(nil), false
 			account := "account-main"
-			if home == ".codex-pipeline" {
+			if home == ".codex-pipeline" || home == ".codex-credits" {
 				used, allowed, reached = 100, false, "rate_limit_reached"
+			}
+			if home == ".codex-credits" {
+				account, credits = "account-credits", true
 			}
 			if home == ".codex-twin" {
 				account = "account-main"
 			}
 			snapshot := map[string]any{"limitId": "codex", "limitName": nil, "primary": map[string]any{"usedPercent": used, "windowDurationMins": 10080, "resetsAt": 4102444800},
-				"secondary": nil, "credits": map[string]any{"hasCredits": false, "unlimited": false, "balance": "0"}, "planType": "promax", "rateLimitReachedType": reached}
+				"secondary": nil, "credits": map[string]any{"hasCredits": credits, "unlimited": false, "balance": "0"}, "planType": "promax", "rateLimitReachedType": reached}
 			reply(map[string]any{"ordinaryUsageAllowed": allowed, "rateLimits": snapshot, "rateLimitsByLimitId": map[string]any{"codex": snapshot}, "accountId": account})
 		default:
 			os.Exit(9)
@@ -157,7 +160,7 @@ func usageCalls(t *testing.T, path string) []map[string]any {
 
 func TestProfileUsageReadsCodexAccountsWithoutModelRequests(t *testing.T) {
 	a, capture := usageFixture(t, "Codex")
-	for _, name := range []string{".codex", ".codex-pipeline", ".codex-out", ".codex-key", ".codex-broken", ".codex-twin", ".codex-provider"} {
+	for _, name := range []string{".codex", ".codex-pipeline", ".codex-out", ".codex-key", ".codex-broken", ".codex-twin", ".codex-provider", ".codex-credits"} {
 		if err := os.MkdirAll(filepath.Join(a.Config.Home, name, "sessions"), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +169,7 @@ func TestProfileUsageReadsCodexAccountsWithoutModelRequests(t *testing.T) {
 	data, _ := json.Marshal(record)
 	write(t, filepath.Join(a.Config.Home, ".codex-provider", providerRecordFile), string(data))
 	profiles := []map[string]string{}
-	for _, name := range []string{".codex", ".codex-pipeline", ".codex-out", ".codex-key", ".codex-broken", ".codex-twin", ".codex-provider"} {
+	for _, name := range []string{".codex", ".codex-pipeline", ".codex-out", ".codex-key", ".codex-broken", ".codex-twin", ".codex-provider", ".codex-credits"} {
 		profiles = append(profiles, map[string]string{"provider": "Codex", "root": filepath.Join(a.Config.Home, name)})
 	}
 	profiles = append(profiles, map[string]string{"provider": "Codex", "root": filepath.Join(a.Config.Home, "unknown")})
@@ -180,6 +183,10 @@ func TestProfileUsageReadsCodexAccountsWithoutModelRequests(t *testing.T) {
 	limited := result[".codex-pipeline"]
 	if !limited.Blocked || limited.ResetsAt == nil || *limited.ResetsAt != 4102444800 || *limited.UsageAllowed {
 		t.Fatalf("%+v", limited)
+	}
+	// Credits keep the account working past its plan windows.
+	if credits := result[".codex-credits"]; credits.Blocked || credits.ResetsAt != nil || len(credits.Windows) != 1 || credits.Windows[0].UsedPercent != 100 {
+		t.Fatalf("A profile with credits was blocked: %+v", credits)
 	}
 	if twin := result[".codex-twin"]; twin.AccountKey == nil || *twin.AccountKey != *main.AccountKey {
 		t.Fatal("Profiles on one account must share its key", twin)

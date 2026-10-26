@@ -118,16 +118,17 @@ func optional(value string) *string {
 }
 
 // settle derives blocked and the reset Camp waits for from the windows: the
-// latest reset among full session and weekly windows.
-func (p *ProfileUsage) settle(now time.Time) {
+// latest reset among full session and weekly windows. When credits cover the
+// work, neither full windows nor exhausted included usage block the account.
+func (p *ProfileUsage) settle(now time.Time, covered bool) {
 	var resets int64
 	for _, w := range p.Windows {
-		if w.Kind != "model" && w.UsedPercent >= 100 && w.ResetsAt > now.Unix() {
+		if !covered && w.Kind != "model" && w.UsedPercent >= 100 && w.ResetsAt > now.Unix() {
 			p.Blocked = true
 			resets = max(resets, w.ResetsAt)
 		}
 	}
-	if p.UsageAllowed != nil && !*p.UsageAllowed {
+	if !covered && p.UsageAllowed != nil && !*p.UsageAllowed {
 		p.Blocked = true
 	}
 	if resets > 0 {
@@ -209,7 +210,7 @@ func (a *App) codexProfileUsage(ctx context.Context, result *ProfileUsage) {
 	}
 	windows, blocked := codexWindows(buckets)
 	result.Windows, result.UsageSource = windows, "live"
-	result.settle(time.Now())
+	result.settle(time.Now(), codexCovered(buckets))
 	result.Blocked = result.Blocked || blocked
 }
 
@@ -333,7 +334,7 @@ func (a *App) claudeUsage(ctx context.Context, result *ProfileUsage) bool {
 			return false
 		}
 		result.Windows, result.UsageSource = claudeUsageWindows(object(usage["rate_limits"])), "live"
-		result.settle(time.Now())
+		result.settle(time.Now(), false)
 		return true
 	}
 }

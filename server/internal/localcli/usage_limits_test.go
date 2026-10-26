@@ -161,6 +161,22 @@ func TestCodexLimitClassifiesWindowsByLengthAndMergesSparseUpdates(t *testing.T)
 	if limit["kind"] != "credits" || limit["resetsAt"] != nil {
 		t.Fatal(limit)
 	}
+	// Credits or an unlimited plan keep the account working past a full
+	// window; spent workspace credits block whatever the balance says.
+	full := map[string]any{"usedPercent": json.Number("100"), "windowDurationMins": json.Number("300"), "resetsAt": json.Number("1792983187")}
+	for _, credits := range []map[string]any{{"hasCredits": true, "unlimited": false}, {"hasCredits": false, "unlimited": true}} {
+		event := (&codexLimits{}).update(map[string]any{"rateLimits": map[string]any{"limitId": "codex", "primary": full, "rateLimitReachedType": "rate_limit_reached", "credits": credits}})
+		if event["blocked"] != false {
+			t.Fatal("Credits cover the work", credits, event)
+		}
+	}
+	if event := (&codexLimits{}).update(map[string]any{"rateLimits": map[string]any{"limitId": "codex", "primary": full, "credits": map[string]any{"hasCredits": false, "unlimited": false}}}); event["blocked"] != true {
+		t.Fatal("A full window without credits must block", event)
+	}
+	if event := (&codexLimits{}).update(map[string]any{"rateLimits": map[string]any{"limitId": "codex", "primary": map[string]any{"usedPercent": json.Number("10"), "windowDurationMins": json.Number("300")},
+		"rateLimitReachedType": "workspace_member_credits_depleted", "credits": map[string]any{"hasCredits": true}}}); event["blocked"] != true {
+		t.Fatal("Spent workspace credits must block", event)
+	}
 	for _, info := range []any{map[string]any{"responseTooManyFailedAttempts": map[string]any{"httpStatusCode": 429}}, "rateLimitExceeded", nil} {
 		if (&codexLimits{}).failure(map[string]any{"message": "You’ve hit your usage limit.", "codexErrorInfo": info}, "error", labNow) != nil {
 			t.Fatal("Not a usage limit", info)
@@ -335,6 +351,11 @@ func TestClaudeTurnReportsLimitsWithoutShowingThemAsReplies(t *testing.T) {
 	}
 	if meters = eventsOf(run("rate-rejected"), "usage"); meters[0]["blocked"] != true || number(object(array(meters[0]["windows"])[0])["usedPercent"]) != 102 {
 		t.Fatal(meters)
+	}
+	// One model's own window leaves the account free for other models.
+	model := claudeUsage(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "rejected", "rateLimitType": "seven_day_opus", "utilization": json.Number("1.01"), "resetsAt": json.Number("1793524241")}})
+	if model["blocked"] != false || object(array(model["windows"])[0])["kind"] != "model" {
+		t.Fatal("A model window blocked the account", model)
 	}
 }
 

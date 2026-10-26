@@ -299,9 +299,10 @@ their own `usage` events with `inputTokens` and `outputTokens` and no `windows`.
   fractions are converted. `windowMinutes` and `resetsAt` are left out when
   unknown.
 - `blocked`: for Codex, a session or weekly window at 100% or a
-  `rateLimitReachedType`; for Claude, `status: "rejected"` without
-  `isUsingOverage`. `warning`: Claude's `allowed_warning`; always false for
-  Codex.
+  `rateLimitReachedType`, unless the snapshot's `credits` are unlimited or
+  have a balance (a `workspace_…` reached type still blocks); for Claude,
+  `status: "rejected"` without `isUsingOverage`, on a window that is not one
+  model's own. `warning`: Claude's `allowed_warning`; always false for Codex.
 
 Cloud runners and the shared streams of local work drop `limit` events and
 meter `usage` events: auto-continue is local, and cloud runners keep their own
@@ -333,11 +334,13 @@ Response, in request order:
   `claude-email:<orgId>:<email>`). `null` when signed out or not a subscription.
 - `email` and `plan`: the provider's values, or `null`.
 - `usageAllowed`: Codex `ordinaryUsageAllowed`; `false` blocks the profile even
-  below 100%. `null` for Claude and when unknown.
+  below 100%, unless credits cover the work. `null` for Claude and when unknown.
 - `blocked` and `resetsAt`: blocked when a session or weekly window is at 100%
   with a future reset, `usageAllowed` is false, or a Claude transcript recorded a
   limit that has not reset. `resetsAt` is the latest of those resets, or `null`.
-  Claude's paid extra usage is not considered here; a live turn decides.
+  A Codex account whose `credits` are unlimited or have a balance is not
+  blocked by its windows or by `usageAllowed`. Claude's paid extra usage is not
+  considered here; a live turn decides.
 - `windows`: as in the usage event. Claude `get_usage` reports percentages and
   `model_scoped` buckets by display name.
 - `usageSource`: `live`, `transcript` or `none`.
