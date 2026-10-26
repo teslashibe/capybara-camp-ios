@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -112,6 +113,9 @@ func run(scenario string, args []string) error {
 		return os.Stdin.Close()
 	}
 	i := newInput()
+	if scenario == "session-feed-echo" {
+		return sessionFeedEcho(i, args)
+	}
 	if scenario == "observer-live" || scenario == "observer-once" {
 		value, err := i.next()
 		if err != nil {
@@ -556,5 +560,57 @@ func main() {
 	if err := run(os.Args[1], os.Args[2:]); err != nil && !errors.Is(err, io.EOF) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+}
+
+// sessionFeedEcho stands in for camp-local session-feed. Its snapshot comes in
+// two parts; each request is logged, held for the given delay, then answered
+// with one card per changed path that exists and a removal for each that does
+// not. Arguments: profile root, request log, answer delay in milliseconds.
+func sessionFeedEcho(i input, args []string) error {
+	if len(args) < 2 {
+		return errors.New("Missing session feed fixture arguments")
+	}
+	root, log := args[0], args[1]
+	delay := 0
+	if len(args) > 2 {
+		delay, _ = strconv.Atoi(args[2])
+	}
+	id := "Claude:" + root
+	card := func(name, path string, updated int) message {
+		return message{"id": id + ":" + name, "sessionID": name, "provider": "Claude", "sourceID": id, "sourceLabel": "Fixture", "root": root,
+			"title": "Fixture " + name, "cwd": root, "updated": updated, "path": path, "accountID": "", "archived": false, "model": ""}
+	}
+	status := message{"sources": []any{message{"id": id, "provider": "Claude", "root": root, "label": "Fixture", "count": 2}}, "errors": []any{}, "failedRoots": []any{}, "homes": []any{}}
+	if err := emit(message{"type": "snapshot", "seq": 0, "upserts": []any{card("seed-a", "", 1)}, "removed": []any{}, "more": true}); err != nil {
+		return err
+	}
+	if err := emit(message{"type": "snapshot", "seq": 0, "upserts": []any{card("seed-b", "", 2)}, "removed": []any{}, "status": status, "more": false}); err != nil {
+		return err
+	}
+	for count := 3; ; count++ {
+		value, err := i.next()
+		if err != nil {
+			return nil
+		}
+		request := object(value)
+		request["receivedAt"] = time.Now().UnixMilli()
+		if err := appendRecord(log, request); err != nil {
+			return err
+		}
+		time.Sleep(time.Duration(delay) * time.Millisecond)
+		upserts, removed := []any{}, []any{}
+		for _, raw := range array(request["paths"]) {
+			path := text(raw)
+			name := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+			if _, err := os.Stat(path); err == nil {
+				upserts = append(upserts, card(name, path, count))
+			} else {
+				removed = append(removed, id+":"+name)
+			}
+		}
+		if err := emit(message{"type": "diff", "seq": request["seq"], "upserts": upserts, "removed": removed, "more": false}); err != nil {
+			return err
+		}
 	}
 }

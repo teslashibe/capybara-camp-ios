@@ -25,7 +25,7 @@ struct CampSession: Codable, Identifiable, Equatable, Sendable {
     var isCloud: Bool { (id.hasPrefix("camp:") || isSharedPlan) && root.isEmpty }
     var isPlan: Bool { id.hasPrefix("plan:") || isSharedPlan }
 }
-struct CampSource: Codable, Identifiable, Equatable {
+struct CampSource: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let provider: String
     let root: String
@@ -42,7 +42,7 @@ struct CampBannerAction {
 }
 // What the sidebar status card says about reading local profiles.
 struct LocalSyncHealth: Equatable {
-    enum State: Equatable { case ok, syncing, problem }
+    enum State: Equatable { case ok, syncing, paused, problem }
     var state: State
     var title: String
     var detail: String
@@ -188,7 +188,7 @@ enum Bridge {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Capybara Camp")
     }()
     static func process(_ action: String) throws -> Process {
-        guard ["discover", "scan", "transcript", "transcript-attachment", "export-page", "add-source", "children", "child-history-catalog", "child-export-page", "child-transcript-attachment", "activity", "permissions", "execution-context", "codex-activity-watch", "conversation", "transfer-source", "transfer-fences", "transfer-resolve", "transfer-changes", "transfer-capture", "transfer-review", "transfer-stage", "transfer-install", "transfer-checkout", "provider-profiles", "provider-save", "provider-check", "provider-models", "provider-remove"].contains(action) else {
+        guard ["discover", "scan", "transcript", "transcript-attachment", "export-page", "add-source", "children", "child-history-catalog", "child-export-page", "child-transcript-attachment", "activity", "permissions", "execution-context", "codex-activity-watch", "session-feed", "conversation", "transfer-source", "transfer-fences", "transfer-resolve", "transfer-changes", "transfer-capture", "transfer-review", "transfer-stage", "transfer-install", "transfer-checkout", "provider-profiles", "provider-save", "provider-check", "provider-models", "provider-remove"].contains(action) else {
             throw CampError.message("Unsupported local session action")
         }
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/camp-local")
@@ -303,14 +303,18 @@ final class TranscriptWatch {
     private var cloudHistory: [String: [CloudMessage]] = [:]
     private var cloudHistoryBefore: [String: Int64] = [:]
     private var cloudHistoryRevision: [String: Int64] = [:]
-    @Published var sessions: [CampSession] = [] { didSet { filterRevision += 1 } }
+    @Published var sessions: [CampSession] = [] { didSet { filterRevision += 1; sessionsRevision += 1 } }
     @Published var sources: [CampSource] = []
     @Published var stages: [String: Stage] = [:] { didSet { filterRevision += 1 } }
     @Published var selectedID: String?
     @Published var sourceFilter = "all"
     @Published var search = ""
     @Published var view = "Board"
-    @Published var importing = false
+    // The first snapshot, a manual refresh or the fallback scan is running.
+    var importing: Bool { fallbackScanning || feedPhase == .starting || feedCatchUp == .refresh }
+    @Published private(set) var feedPhase = SessionFeed.Phase.stopped
+    @Published private(set) var feedCatchUp = SessionFeed.CatchUp.none
+    @Published private var fallbackScanning = false
     @Published var loading = false
     @Published var messages: [Message] = []
     @Published var historyTotal = 0
@@ -388,7 +392,23 @@ final class TranscriptWatch {
     private var codexActivity = CodexActivityUpdate(activity: [], sessions: [], errors: [:])
     private var scanning = false
     private var refreshPending = false
-    private var nextImportCheck = Date.distantPast
+    let feed: SessionFeed
+    // Diffs wait here for the next board update: new, removed and renamed
+    // cards at most every 250 ms, cards whose time alone moved once a second.
+    private var pendingFeed = SessionFeedBatch()
+    private var feedApply: Task<Void, Never>?
+    private var feedApplyDue: ContinuousClock.Instant?
+    private var feedApplied: ContinuousClock.Instant?
+    private var feedMerging = false
+    private var feedEpoch = 0
+    private var failedRoots: Set<String> = []
+    private var sessionsRevision = 0
+    private var sessionIndex: [String: Int] = [:]
+    private var sessionIndexRevision = -1
+    private var indexSave: Task<Void, Never>?
+    private var indexSavedAt: Date?
+    private var wakeObserver: NSObjectProtocol?
+    private var activityRepoll = false
     private var historyRequestID: String?
     private let transcriptWatch = TranscriptWatch()
     private var historyDirty = false
@@ -503,8 +523,9 @@ final class TranscriptWatch {
         }
         return cachedBoard[stage] ?? []
     }
-    init(stateDirectory: URL = Bridge.support, conversationProcess: @escaping () throws -> Process = { try Bridge.process("conversation") }) {
+    init(stateDirectory: URL = Bridge.support, conversationProcess: @escaping () throws -> Process = { try Bridge.process("conversation") }, feed: SessionFeed? = nil) {
         Task.detached(priority: .utility) { AttachmentTemporaryFiles.removeAbandoned() }
+        self.feed = feed ?? SessionFeed()
         onboarding = CampOnboarding(directory: stateDirectory)
         executionDefaults = ExecutionDefaults(directory: stateDirectory)
         self.stateDirectory = stateDirectory
@@ -609,6 +630,30 @@ final class TranscriptWatch {
         codexWatch.changed = { [weak self] value in
             self?.applyCodexActivity(value)
         }
+        self.feed.snapshot = { [weak self] result in
+            guard let self else { return }
+            // A snapshot replaces every earlier diff, including one being merged.
+            self.feedEpoch += 1; self.pendingFeed = SessionFeedBatch()
+            self.feedApply?.cancel(); self.feedApply = nil; self.feedApplyDue = nil
+            self.applyImport(result)
+            self.pollActivity()
+            // A restarted feed may have missed turns in the open chat.
+            if self.view == "Chat" { self.historyChanged() }
+        }
+        self.feed.changed = { [weak self] diff in self?.applyFeed(diff) }
+        self.feed.activityDirty = { [weak self] _ in self?.activityChanged() }
+        self.feed.childrenDirty = { [weak self] ids in
+            // Running parents already get their subagents from live activity.
+            guard let self, let parent = self.subagentsParent, ids.contains(parent.id), self.selectedID == parent.id,
+                  self.activity[parent.id]?.state != "running" else { return }
+            self.loadChildren(parent)
+        }
+        self.feed.stateChanged = { [weak self] in
+            guard let self else { return }
+            if self.feedPhase != self.feed.phase { self.feedPhase = self.feed.phase }
+            if self.feedCatchUp != self.feed.catchUp { self.feedCatchUp = self.feed.catchUp }
+        }
+        self.feed.unavailable = { [weak self] _ in self?.scanOnce() }
         cloud.requestChanged = { [weak self] value in
             self?.cloud.worker.changed(value)
             if value.isIsolatedWork { self?.sharedPlanning.refresh() }
@@ -715,8 +760,10 @@ final class TranscriptWatch {
     var localHealth: LocalSyncHealth {
         let problems = [importError, activityError].filter { !$0.isEmpty }.joined(separator: " · ")
         if !problems.isEmpty { return LocalSyncHealth(state: .problem, title: "Local sync needs attention", detail: problems) }
+        if feedPhase == .reconnecting && !fallbackScanning { return LocalSyncHealth(state: .paused, title: "Live updates paused", detail: "Reconnecting to your session folders") }
         if importing { return LocalSyncHealth(state: .syncing, title: "Syncing local sessions", detail: "Reading your Codex and Claude folders") }
-        return LocalSyncHealth(state: .ok, title: "Local on this Mac", detail: "Live transcript updates · New sessions every 30s")
+        if feedCatchUp == .wake { return LocalSyncHealth(state: .syncing, title: "Syncing local sessions", detail: "Catching up after sleep") }
+        return LocalSyncHealth(state: .ok, title: "Local on this Mac", detail: "Live updates from Codex and Claude")
     }
     // Sidebar filters and search narrow the board, so choosing one shows it.
     func showBoard(source: String? = nil, project: String? = nil) {
@@ -857,16 +904,23 @@ final class TranscriptWatch {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         } catch { banner = "Could not save model settings: " + error.localizedDescription }
     }
+    // Sessions arrive through the feed. Claude's live status still comes from
+    // its CLI, so that one call stays on a 5 s loop until it has an event.
     func pollUpdates() {
         codexWatch.observe(sources)
         pollActivity()
         observeHistory()
-        if Date() >= nextImportCheck { refresh(background: true) }
     }
-    func stopRuntimeObservation() { backgroundPoll?.cancel(); backgroundPoll = nil; codexWatch.stop() }
+    func stopRuntimeObservation() {
+        backgroundPoll?.cancel(); backgroundPoll = nil; codexWatch.stop(); feed.stop()
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver); self.wakeObserver = nil }
+    }
     func startBackgroundObservation() {
         guard backgroundPoll == nil else { return }
         Task { [weak self] in await self?.restoreCloudAndNotification() }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.feed.wake() }
+        }
         backgroundPoll = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
@@ -874,7 +928,7 @@ final class TranscriptWatch {
             }
         }
     }
-    deinit { backgroundPoll?.cancel();childrenTask?.cancel() }
+    deinit { backgroundPoll?.cancel();childrenTask?.cancel();feedApply?.cancel();indexSave?.cancel() }
     func observeHistory() {
         guard view == "Chat", let s = selected else { transcriptWatch.stop(); return }
         guard !s.isCloud, !s.isSharedPlan, s.provider != "Planning" else { transcriptWatch.stop(); return }
@@ -900,12 +954,20 @@ final class TranscriptWatch {
         if historyRequestID != nil { historyDirty = true }
         else { loadHistory(silent: true) }
     }
+    // A Claude live registry changed; read status now, or again after the
+    // call in flight.
+    private func activityChanged() {
+        if observing { activityRepoll = true } else { pollActivity() }
+    }
     func pollActivity() {
         guard !observing, !sources.isEmpty else { return }
         observing = true
         let homes = sources
         Task {
-            defer { observing = false }
+            defer {
+                observing = false
+                if activityRepoll { activityRepoll = false; pollActivity() }
+            }
             do {
                 let values = try JSONSerialization.jsonObject(with: JSONEncoder().encode(homes))
                 let selectedExecution = selected.flatMap { planning.ticket($0.id)?.implementation }
@@ -1037,6 +1099,7 @@ final class TranscriptWatch {
     func applyImport(_ result: ImportResult) {
         hasImportedSessions = true
         let failedRoots = Set(result.failedRoots ?? [])
+        self.failedRoots = failedRoots
         let importedIDs = Set(result.sessions.map(\.id))
         // A temporary read failure must not remove chats or interrupt the open one.
         let retained = sessions.filter { !$0.isCloud && !importedIDs.contains($0.id) &&
@@ -1051,12 +1114,7 @@ final class TranscriptWatch {
         }
         if sources != updatedSources { sources = updatedSources }
         notifications.prune(scope: nil, allowed: Set(updated.filter { !$0.isCloud }.map(\.id)))
-        if indexChanged { sharing.localChanged() }
-        if indexChanged {
-            let snapshot = ImportResult(sessions: updated.filter { !$0.isCloud && !$0.isPlan }, sources: updatedSources, errors: [])
-            let directory = stateDirectory
-            Task { await LocalSessionIndex.shared.save(snapshot, directory: directory) }
-        }
+        if indexChanged { sharing.localChanged(); scheduleIndexSave() }
         importError = result.errors.joined(separator: " · ")
         checkPlanningSources(); planning.drain()
         codexWatch.observe(sources)
@@ -1064,37 +1122,141 @@ final class TranscriptWatch {
         observeHistory()
         if notifications.pendingOpen != nil { Task { await openPendingNotification() } }
     }
-    func refresh(background: Bool = false) {
-        guard !scanning else { if !background { refreshPending = true }; return }
-        scanning = true
-        nextImportCheck = Date().addingTimeInterval(30)
-        if !background { importing = true }
+    // Starts the live feed, or asks it to re-read every profile and look for
+    // new ones. The plain scan runs only when the feed cannot start.
+    func refresh() {
+        if feed.running { feed.refresh(); return }
+        if !hasImportedSessions {
+            // Show automatically found profiles without waiting for a large
+            // transcript library to finish its initial snapshot.
+            Task {
+                if let data = try? await Bridge.call("discover"), !hasImportedSessions,
+                   let discovery = try? decoder.decode(ProfileDiscovery.self, from: data) {
+                    applyProfileDiscovery(discovery.sources)
+                }
+            }
+        }
+        feed.start()
+    }
+    func scanOnce() {
+        guard !scanning else { refreshPending = true; return }
+        scanning = true; fallbackScanning = true
         Task {
             defer {
-                scanning = false; importing = false
-                if refreshPending { refreshPending = false; refresh() }
+                scanning = false; fallbackScanning = false
+                if refreshPending { refreshPending = false; scanOnce() }
             }
             do {
-                if !hasImportedSessions {
-                    // Show automatically found profiles without waiting for a
-                    // large transcript library to finish its initial import.
-                    if let data = try? await Bridge.call("discover"),
-                       let discovery = try? decoder.decode(ProfileDiscovery.self, from: data) {
-                        applyProfileDiscovery(discovery.sources)
-                    }
-                }
                 // Large profile libraries are decoded off the UI thread.
                 let result = try await Task.detached {
                     try JSONDecoder().decode(ImportResult.self, from: await Bridge.call("scan"))
                 }.value
                 applyImport(result)
                 pollActivity()
-                if view == "Chat" { loadHistory(silent: background) }
+                if view == "Chat" { loadHistory(silent: true) }
             } catch {
                 importError = "Session sync unavailable: " + error.localizedDescription
-                if !background { banner = importError }
             }
         }
+    }
+    // Live cards whose title, model and settings come from activity keep
+    // them when the feed resends the stored row.
+    private func liveOverlay() -> [String: CampSession] {
+        let allowed = Set(sources.map(\.id))
+        let live = polledActivity.sessions + codexActivity.sessions.filter { allowed.contains($0.sourceID) }
+        return Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { _, second in second })
+    }
+    private func indexedSession(_ id: String) -> CampSession? {
+        if sessionIndexRevision != sessionsRevision {
+            sessionIndex = Dictionary(sessions.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+            sessionIndexRevision = sessionsRevision
+        }
+        return sessionIndex[id].map { sessions[$0] }
+    }
+    func applyFeed(_ diff: SessionFeedDiff) {
+        pendingFeed.add(diff, overlay: liveOverlay(), current: indexedSession)
+        scheduleFeedApply()
+    }
+    // True when no diff is waiting or being merged; tests wait on this.
+    var feedSettled: Bool { pendingFeed.isEmpty && !feedMerging && feedApply == nil }
+    private func scheduleFeedApply() {
+        guard !pendingFeed.isEmpty, !feedMerging else { return }
+        let now = ContinuousClock.now
+        let interval: Duration = pendingFeed.structural ? .milliseconds(250) : .seconds(1)
+        let due = feedApplied.map { max(now, $0 + interval) } ?? now
+        if due <= now { feedApply?.cancel(); feedApply = nil; feedApplyDue = nil; flushFeed(); return }
+        if let scheduled = feedApplyDue, scheduled <= due { return }
+        feedApply?.cancel(); feedApplyDue = due
+        feedApply = Task { [weak self] in
+            try? await Task.sleep(until: due, clock: .continuous)
+            guard let self, !Task.isCancelled else { return }
+            self.feedApply = nil; self.feedApplyDue = nil; self.flushFeed()
+        }
+    }
+    private func flushFeed() {
+        guard !pendingFeed.isEmpty, !feedMerging else { return }
+        let batch = pendingFeed, base = sessions, revision = sessionsRevision, epoch = feedEpoch
+        pendingFeed = SessionFeedBatch(); feedApplied = .now; feedMerging = true
+        let keep = Set([selectedID].compactMap { $0 } + Array(conversations.keys))
+        let roots = batch.status.map { Set($0.failedRoots) } ?? failedRoots
+        // The merge, sort and index run off the main thread.
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let merged = SessionFeedMerge.apply(batch, to: base, keep: keep, failedRoots: roots)
+            await self?.finishFeed(batch, merged, revision: revision, epoch: epoch, keep: keep, failedRoots: roots)
+        }
+    }
+    private func finishFeed(_ batch: SessionFeedBatch, _ merged: SessionFeedMerge.Result, revision: Int, epoch: Int, keep: Set<String>, failedRoots roots: Set<String>) {
+        feedMerging = false
+        defer { scheduleFeedApply() }
+        guard epoch == feedEpoch else { return }
+        // Another path changed the cards meanwhile; merge again on top of it.
+        let result = revision == sessionsRevision ? merged : SessionFeedMerge.apply(batch, to: sessions, keep: keep, failedRoots: roots)
+        if result.changed { sessions = result.sessions }
+        sessionIndex = result.index; sessionIndexRevision = sessionsRevision
+        if let status = batch.status {
+            failedRoots = roots
+            var updatedSources = status.sources
+            for old in sources where roots.contains(old.root) {
+                updatedSources.removeAll { $0.id == old.id }
+                updatedSources.append(old)
+            }
+            let profilesChanged = Set(sources.map(\.id)) != Set(updatedSources.map(\.id))
+            if sources != updatedSources { sources = updatedSources }
+            let error = status.errors.joined(separator: " · ")
+            if importError != error { importError = error }
+            if profilesChanged { codexWatch.observe(sources); pollActivity() }
+        }
+        guard result.changed else { return }
+        let touched = Set(batch.upserts.keys).union(result.removed.map(\.id))
+        if !result.removed.isEmpty || result.added {
+            if !result.removed.isEmpty { notifications.prune(scope: nil, allowed: Set(sessions.filter { !$0.isCloud }.map(\.id))) }
+            checkPlanningSources(); planning.drain()
+        }
+        if sharing.shares.contains(where: { touched.contains($0.local.id) }) { sharing.localChanged() }
+        if let selectedID, touched.contains(selectedID) { historyChanged() }
+        scheduleIndexSave()
+    }
+    // The saved index lets the next launch show cards before the feed's
+    // snapshot. It is written at most every 30 s, and on quit.
+    private func scheduleIndexSave() {
+        guard indexSave == nil else { return }
+        let wait = indexSavedAt.map { max(0, 30 - Date().timeIntervalSince($0)) } ?? 0
+        indexSave = Task { [weak self] in
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard let self, !Task.isCancelled else { return }
+            self.indexSave = nil
+            await self.saveIndexNow()
+        }
+    }
+    private func saveIndexNow() async {
+        indexSavedAt = Date()
+        let snapshot = ImportResult(sessions: sessions.filter { !$0.isCloud && !$0.isPlan }, sources: sources, errors: [])
+        await LocalSessionIndex.shared.save(snapshot, directory: stateDirectory)
+    }
+    func flushSessionIndex() async {
+        guard let pending = indexSave else { return }
+        pending.cancel(); indexSave = nil
+        await saveIndexNow()
     }
     func open(_ session: CampSession) {
         if cloud.live.sessionID.map({ "camp:" + $0 }) != session.id { cloud.live.stop() }
@@ -1534,6 +1696,7 @@ struct RootView: View {
             AppDelegate.reopen = { openWindow(id: "camp") }
             AppDelegate.prepareToQuit = { [weak store] in
                 AppDelegate.traceShutdown("stop observation"); store?.stopRuntimeObservation()
+                AppDelegate.traceShutdown("save session index"); await store?.flushSessionIndex()
                 AppDelegate.traceShutdown("save notifications"); await store?.notifications.flush()
                 AppDelegate.traceShutdown("save shared planning"); await store?.sharedPlanning.flush()
             }

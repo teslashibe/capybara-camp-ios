@@ -3,7 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 mkdir -p build/test-support
-(cd server && go test -race ./internal/attachments ./internal/localcli ./internal/gitcheckout ./internal/config ./cmd/camp-local ./cmd/camp-test-provider && go build -o ../build/camp-test-provider ./cmd/camp-test-provider && go build -o ../build/camp-local ./cmd/camp-local)
+(cd server && go test -race ./internal/attachments ./internal/localcli ./internal/gitcheckout ./internal/config ./cmd/camp-local ./cmd/camp-test-provider && go build -o ../build/camp-test-provider ./cmd/camp-test-provider && go build -o ../build/camp-local ./cmd/camp-local && go build -ldflags "-X github.com/teslashibe/capybara-camp/server/internal/config.developmentBuild=1" -o ../build/camp-local-dev ./cmd/camp-local)
 
 # Compile the app in one compiler pass; every suite exercises that same module.
 swiftc -parse-as-library -whole-module-optimization -Onone -emit-library -emit-module -enable-testing -D CAMP_TESTING \
@@ -25,7 +25,7 @@ run_suite() {
   echo "$suite: $((SECONDS - started))s"
   return "$status"
 }
-SUITES=(CampTransferAttachmentTests AttachmentPreviewTests CampStateTests CampAttachmentReadTests CampCloudTests CampSharingTests CampChildHistoryTests LocalConversationTests CampWorkerTests CampHandoffTests CampTransferTests CampWorkspaceExportTests CampReturnTransferTests CampTransferHistoryTests NativeTransferHistoryAPITests NativeAttachmentAPITests NativeReturnHandoffAPITests BridgeIntegrationTests SessionMentionsTests LocalPlanningTests LocalPlanImportTests CampPlanPromotionTests ExecutionApprovalTests ImplementationFlowTests CampNotificationTests CampPlanningTests CampPlanningStreamTests ImportedPlanningTests ImportedImplementationTests SharedImplementationTests SharedExecutionReviewTests SharedImplementationFollowupTests NativeImplementationAPITests CodexActivityTests CampProjectsTests PermissionSettingsTests CampOnboardingTests CampProviderAccountTests CampGitConnectionTests CampExecutionTests ExecutionDefaultsTests ModelProvidersTests)
+SUITES=(CampTransferAttachmentTests AttachmentPreviewTests CampStateTests CampAttachmentReadTests CampCloudTests CampSharingTests CampChildHistoryTests LocalConversationTests CampWorkerTests CampHandoffTests CampTransferTests CampWorkspaceExportTests CampReturnTransferTests CampTransferHistoryTests NativeTransferHistoryAPITests NativeAttachmentAPITests NativeReturnHandoffAPITests BridgeIntegrationTests SessionMentionsTests LocalPlanningTests LocalPlanImportTests CampPlanPromotionTests ExecutionApprovalTests ImplementationFlowTests CampNotificationTests CampPlanningTests CampPlanningStreamTests ImportedPlanningTests ImportedImplementationTests SharedImplementationTests SharedExecutionReviewTests SharedImplementationFollowupTests NativeImplementationAPITests CodexActivityTests SessionFeedTests CampProjectsTests PermissionSettingsTests CampOnboardingTests CampProviderAccountTests CampGitConnectionTests CampExecutionTests ExecutionDefaultsTests ModelProvidersTests)
 if [ "$#" -gt 0 ]; then
   for requested in "$@"; do
     found=false
