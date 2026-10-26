@@ -560,7 +560,7 @@ struct CampNotificationsView: View {
                     CampErrorText(problem.message, size: 12)
                     Spacer(minLength: 8)
                     if problem.removable {
-                        Button("Remove from list") {
+                        Button("Remove notification") {
                             Task {
                                 await notices.remove(problem.id)
                                 if !notices.entries.contains(where: { $0.id == problem.id }) { store.notificationProblem = nil }

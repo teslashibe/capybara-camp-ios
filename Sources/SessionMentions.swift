@@ -357,7 +357,7 @@ struct SessionContextChips: View {
                                 .buttonStyle(.plain).help("Remove source")
                         }.font(.system(size: 10)).padding(.leading, 8).background(campGreen.opacity(0.07)).clipShape(RoundedRectangle(cornerRadius: 7))
                     }
-                    if references.isEmpty && showPlaceholder { Text("Tag any session with @").font(.system(size: 10)).foregroundStyle(campMuted) }
+                    if references.isEmpty && showPlaceholder { Text("Type @ to attach a session").font(.system(size: 10)).foregroundStyle(campMuted) }
                 }
             }.frame(height: 28).padding(.horizontal, transcriptStrip ? 22 : 0).padding(.bottom, transcriptStrip ? 7 : 0)
         }

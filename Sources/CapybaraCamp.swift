@@ -1880,7 +1880,7 @@ struct RecentSessionsList: View {
                     if store.recentSessions.isEmpty { Text("No recent \(store.recentType == "All types" ? "" : store.recentType.lowercased() + " ")sessions").font(.caption).foregroundStyle(campMuted).padding() }
                 }.padding(10)
                 }
-                Text("Find other sessions with @").font(.system(size: 10)).foregroundStyle(campMuted)
+                Text("Type @ to attach a session").font(.system(size: 10)).foregroundStyle(campMuted)
                     .padding(.horizontal, 16).padding(.bottom, 12)
         }
     }
@@ -2096,7 +2096,7 @@ struct ChatView: View {
     private func composerPrompt(_ s: CampSession) -> String {
         if store.chatRunning(s) { return "Steer this turn · ⌘↩ to steer, ⇧⌘↩ to queue" }
         if store.activityFor(s) != nil { return "Queue a message for after \(s.provider) closes · ⇧⌘↩ to queue" }
-        return s.backend == nil ? "Message \(s.displayProvider) · Type @ to add context · ⌘↩ to send" : "Message \(s.displayProvider) · ⌘↩ to send"
+        return s.backend == nil ? "Message \(s.displayProvider) · Type @ to attach a session · ⌘↩ to send" : "Message \(s.displayProvider) · ⌘↩ to send"
     }
     private func chatHeader(_ session: CampSession) -> some View {
         ViewThatFits(in: .horizontal) {

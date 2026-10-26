@@ -99,7 +99,7 @@ struct PlanningBriefEditor: View {
                 .padding(8).background(.white).clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
-                        Text("Describe the change you want planned. Type @ to attach a session")
+                        Text("Describe the change you want planned · Type @ to attach a session")
                             .font(.system(size: 13)).foregroundStyle(campMuted).padding(.horizontal, 13).padding(.vertical, 8)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
