@@ -121,6 +121,9 @@ func (a *App) Run(ctx context.Context, action string, input io.Reader) (any, err
 	if action == "profile-usage" {
 		return a.profileUsage(ctx, input)
 	}
+	if action == "session-move" {
+		return a.sessionMove(ctx, input)
+	}
 	if strings.HasPrefix(action, "provider-") {
 		return a.providerAction(ctx, action, input)
 	}
