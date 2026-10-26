@@ -222,10 +222,12 @@ and [notifications](docs/notifications.md) for the exact behavior.
 When a Codex or Claude account hits its session or weekly limit during a Camp
 turn, Camp moves the session to the next signed-in account of the same provider
 and keeps going. The card keeps its place, the chat shows one line such as
-"Weekly limit on .codex until Oct 28, 5:53 PM. Continued on .codex-pipeline",
-and the inbox gets an info notice. Queued prompts, permissions and model
-choices follow the session. If every account is at its limit, the card moves to
-**Needs you** and its queue resumes on its own when the first account resets.
+"Continued on .codex-pipeline · Weekly limit on .codex until Oct 28, 5:53 PM",
+and the inbox gets a quiet info notice. Queued prompts, permissions and model
+choices follow the session. An account that keeps working on credits or paid
+overage isn't treated as blocked. If every account is at its limit, the card
+moves to **Needs you**, says when it resumes, and its queue resumes on its own
+when the first account resets.
 
 Open **Manage sources → Accounts** to turn this off, drag the profiles into the
 order Camp should try, leave a profile out, and see each account's usage and

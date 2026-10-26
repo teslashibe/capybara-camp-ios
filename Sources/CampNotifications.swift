@@ -19,7 +19,7 @@ struct CampNotice: Codable, Equatable, Identifiable, Sendable {
     var note: String?
     var detail: String?
     var summary: String {
-        switch kind { case "plan": return "Plan ready to review"; case "attention": return "Task needs attention"; case "info": return note ?? "Session update"; default: return "Task finished" }
+        switch kind { case "plan": return "Plan ready to review"; case "attention": return note ?? "Task needs attention"; case "info": return note ?? "Session update"; default: return "Task finished" }
     }
     static let kinds = ["finished", "attention", "plan", "info"]
 }
@@ -643,7 +643,7 @@ struct CampNotificationsView: View {
     }
     private func detail(_ notice: CampNotice, provider: String?) -> String {
         switch notice.kind {
-        case "attention": return "Open the session to review"
+        case "attention": return notice.detail ?? "Open the session to review"
         case "plan": return "Planning · Ready for your review"
         case "info": return notice.detail ?? "Open the session"
         default: return provider.map { $0 + " · Response ready" } ?? "Response ready"

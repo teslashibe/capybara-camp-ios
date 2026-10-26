@@ -142,6 +142,8 @@ struct Message: Codable, Identifiable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey { case id, role, text, model, effort, speed, attachments, clientID }
     // Context provenance covers exactly the text supplied to the model.
     var contextMessage: Message { Message(id: id, role: role, text: text) }
+    // A prompt Camp wrote to continue on another account, named as Camp's.
+    var sentByCamp: Message { var message = self; message.author = "Camp"; return message }
     var settingsDescription: String? {
         guard role == "assistant" else { return nil }
         var parts: [String] = []
@@ -166,6 +168,13 @@ struct QueuedPrompt: Codable, Identifiable {
     var permissionRevision: String? = nil
     // Set when the prompt must go out with the attempt id it already had.
     var attemptID: String? = nil
+    // Runs on its own: its turn was sent while the queue was off, so the
+    // prompts after it still wait for Resume queue.
+    var alone: Bool? = nil
+    // Camp wrote this prompt to continue on another account.
+    var byCamp: Bool? = nil
+    // Why the prompt stopped, such as a move that failed.
+    var problem: String? = nil
 }
 struct Transcript: Codable { let messages: [Message]; let total: Int }
 enum Stage: String, CaseIterable, Codable {
@@ -1630,10 +1639,18 @@ final class TranscriptWatch {
         // A queued resend keeps the attempt id it already had.
         let queued = queuedID.flatMap { id in queuedPrompts.first { $0.id == id } }
         let attempt = queued?.attemptID ?? UUID().uuidString.lowercased()
-        // Camp's own chat turns may continue on another account.
+        // Camp's own chat turns may continue on another account. A model's own
+        // limit is kept under the model the turn runs.
+        let limitModel = model.isEmpty ? s.model : model
         let turn = completion == nil && execution == nil && localTools && continuesOnOtherAccounts(s)
-            ? AccountTurn(prompt: prompt, model: model, tuning: tuning, attemptID: attempt, queueID: queuedID, references: references, permissionRevision: queued?.permissionRevision ?? permissionRevision(s)) : nil
-        if let turn, let block = autoContinue.block(s.sourceID, sources: sources) { return continueBeforeSending(s, block: block, turn: turn) }
+            ? AccountTurn(prompt: prompt, model: model, limitModel: limitModel, tuning: tuning, attemptID: attempt, queueID: queuedID, references: references,
+                          permissionRevision: queued?.permissionRevision ?? permissionRevision(s)) : nil
+        // Move first only when another account is free; otherwise the provider
+        // decides, since credits or overage may still cover the turn.
+        if let turn, let block = autoContinue.block(s.sourceID, sources: sources, model: limitModel), let source = sources.first(where: { $0.id == s.sourceID }),
+           autoContinue.target(from: source, sources: sources, model: limitModel, busy: { profileBusy($0) }) != nil {
+            return continueBeforeSending(s, block: block, turn: turn)
+        }
         guard conversations.count + planning.activeCount + cloud.worker.activePlanningCount < 4, !planning.uses(s.provider), !cloud.worker.usesPlanningProvider(s.provider), !conversations.values.contains(where: { $0.session.provider == s.provider && $0.session.root == s.root }) else {
             banner = "This profile is busy. Queue the prompt or wait for its current turn"; return false
         }
@@ -1670,6 +1687,7 @@ final class TranscriptWatch {
         run.didAccept = { [weak self, weak run] in
             guard let self else { return }
             if execution != nil && !self.planning.startedImplementation(s.id, attempt: attempt) { run?.stop() }
+            self.autoContinue.abandonPlanned(from: s.id)
             guard let queuedID else { return }
             if let index = self.queuedPrompts.firstIndex(where: { $0.id == queuedID }) {
                 self.queuedPrompts[index].state = "running"; self.saveQueue()
@@ -1677,8 +1695,9 @@ final class TranscriptWatch {
         }
         run.completed = { [weak self, weak run] result in
             guard let self, let run, self.conversations[s.id]?.id == run.id else { return }
-            if let limit = result.limit { self.autoContinue.record(limit, sourceID: s.sourceID) }
+            if let limit = result.limit { self.autoContinue.record(limit, sourceID: s.sourceID, model: limitModel) }
             if let turn, self.continueAfterTurn(s, run: run, result: result, turn: turn) { return }
+            if result.state == "failed", result.message == "This session moved to another account. Continue it there" { self.finishStrandedMove(s) }
             if !result.accepted, result.state != "completed", queuedID == nil, completion == nil {
                 self.restoreDraft(prompt, for: s.id)
             }
@@ -1812,28 +1831,40 @@ final class TranscriptWatch {
         guard item.state == "waiting" else { pauseQueue(s.id, true); banner = "Check the transcript before editing and resubmitting the unconfirmed prompt"; return }
         guard item.permissionRevision == permissionRevision(s) else { pauseQueue(s.id, true); banner = "Permissions changed after this prompt was queued. Review and queue it again."; return }
         guard activityFor(s) == nil else { pauseQueue(s.id, true); banner = "Close this session in \(s.provider) before resuming its Camp queue"; return }
+        if parkContinuation(s, item) { return }
         if let index = queuedPrompts.firstIndex(where: { $0.id == item.id }) { queuedPrompts[index].state = "sending"; guard saveQueue() else { return } }
         guard enabledQueues.contains(s.id) else { return }
         let references: [SessionReference]
         do { references = s.isPlan ? try implementationReferences(s, adding: item.sources ?? []) : item.sources ?? [] }
         catch { markUncertainQueue(item.id); pauseQueue(s.id, true); banner = error.localizedDescription; return }
+        // A prompt whose turn went out while the queue was off runs alone.
+        func started(_ ok: Bool) {
+            if ok, item.alone == true { pauseQueue(s.id, true) }
+            else if !ok, let index = queuedPrompts.firstIndex(where: { $0.id == item.id }) { queuedPrompts[index].state = "waiting"; pauseQueue(s.id, true); saveQueue() }
+        }
         if !references.isEmpty {
             Task {
+                defer { resumeParkedQueues() }
                 do {
                     let contexts = try await resolveContexts(references, destination: s)
                     guard enabledQueues.contains(s.id), queuedPrompts.contains(where: { $0.id == item.id && $0.state == "sending" }) else {
                         if let index = queuedPrompts.firstIndex(where: { $0.id == item.id }) { queuedPrompts[index].state = "waiting"; saveQueue() }; return
                     }
-                    if !start(s, prompt: item.text, model: item.model, tuning: ModelTuning(effort: item.effort, speed: item.speed), queuedID: item.id, history: history, contexts: contexts, references: references), let index = queuedPrompts.firstIndex(where: { $0.id == item.id }) {
-                        queuedPrompts[index].state = "waiting"; pauseQueue(s.id, true); saveQueue()
-                    }
+                    if parkContinuation(s, item) { return }
+                    started(start(s, prompt: item.text, model: item.model, tuning: ModelTuning(effort: item.effort, speed: item.speed), queuedID: item.id, history: history, contexts: contexts, references: references))
                 } catch { markUncertainQueue(item.id); pauseQueue(s.id, true); banner = error.localizedDescription }
             }
             return
         }
-        if !start(s, prompt: item.text, model: item.model, tuning: ModelTuning(effort: item.effort, speed: item.speed), queuedID: item.id, history: history), let index = queuedPrompts.firstIndex(where: { $0.id == item.id }) {
-            queuedPrompts[index].state = "waiting"; pauseQueue(s.id, true); saveQueue()
-        }
+        started(start(s, prompt: item.text, model: item.model, tuning: ModelTuning(effort: item.effort, speed: item.speed), queuedID: item.id, history: history))
+    }
+    // A move's continuation whose profile another turn took meanwhile waits
+    // for it instead of stopping the queue.
+    private func parkContinuation(_ s: CampSession, _ item: QueuedPrompt) -> Bool {
+        guard isContinuation(s, item), let source = sources.first(where: { $0.id == s.sourceID }), profileBusy(source, except: s.id) else { return false }
+        if let index = queuedPrompts.firstIndex(where: { $0.id == item.id }), queuedPrompts[index].state != "waiting" { queuedPrompts[index].state = "waiting"; saveQueue() }
+        parkedQueues.insert(s.id)
+        return true
     }
     func pausePermissionQueue(_ id: String) { pauseQueue(id, true) }
     func addSource() {
@@ -2183,8 +2214,13 @@ struct SessionCard: View {
         guard let live else { return store.executionSession(session)?.executionLocation == "cloud" ? "Running in Cloud" : "Running in Camp" }
         return live.state == "running" ? "Running in \(live.owner)" : live.state == "idle" ? "Open in \(live.owner)" : "\(live.owner) · \(campStateLabel(live.state))"
     }
-    // The status row's words; the card's spoken status adds any queue.
-    var statusLine: String { running || live != nil ? statusText : store.stage(session).rawValue }
+    // The status row's words; the card's spoken status adds any queue. A card
+    // waiting for an account says so instead of only "Needs you".
+    var statusLine: String {
+        if running || live != nil { return statusText }
+        if let reset = store.autoContinue.waiting[session.id] { return store.autoContinue.waitingCardText(reset) }
+        return store.stage(session).rawValue
+    }
     var spokenStatus: String {
         let queued = store.queued(session).count
         return queued == 0 ? statusLine : "\(statusLine), \(queued) queued"
@@ -2430,7 +2466,7 @@ struct ChatView: View {
                                 let dividers = store.moveDividers(s)
                                 ForEach(store.messages) { m in
                                     if let text = dividers.anchored[m.id] { SessionMoveDivider(text: text) }
-                                    MessageView(message: m, provider: s.displayProvider, attachmentAccess: store.attachmentAccess(session: s, message: m)).equatable().id(m.id)
+                                    MessageView(message: dividers.campSent.contains(m.id) ? m.sentByCamp : m, provider: s.displayProvider, attachmentAccess: store.attachmentAccess(session: s, message: m)).equatable().id(m.id)
                                 }
                                 ForEach(dividers.trailing, id: \.self) { SessionMoveDivider(text: $0) }
                                 if let run = store.conversation(s) { MessageView(message: run.streamedMessage, provider: s.displayProvider) }
@@ -2609,6 +2645,8 @@ struct PromptQueueView: View {
                                 Text("\(index + 1)").foregroundStyle(campMuted)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                                    if item.byCamp == true { Text("Sent by Camp to continue").foregroundStyle(campMuted) }
+                                    if let problem = item.problem { CampErrorText(problem) }
                                     if item.state == "needsReview" { CampErrorText("Unconfirmed · Check the transcript before resubmitting") }
                                     else if item.state == "sending" { Text("Starting…").foregroundStyle(campMuted) }
                                     else if item.state == "moving" { Text("Continuing on another account…").foregroundStyle(campMuted) }
@@ -2618,7 +2656,8 @@ struct PromptQueueView: View {
                             }.font(.system(size: 11)).buttonStyle(.plain)
                         }
                     }
-                }.frame(maxHeight: 110)
+                // At least one row stays visible when a wait line takes room above it.
+                }.frame(minHeight: 44, maxHeight: 110)
             }.padding(12).background(campGreen.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 9))
         }
     }

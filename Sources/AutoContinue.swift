@@ -79,11 +79,14 @@ struct SessionMove: Codable, Equatable, Identifiable, Sendable {
     var resetsAt: Double?
     var phase = "planned"
     var attemptID: String?
+    // The queued prompt Camp held for the move.
     var queueID: String?
     var recorded = false
     var hadOutput = false
-    // The attempt id of the prompt Camp sent on the new account; the chat
-    // draws the move's divider just before it.
+    // The prompt Camp sends on the new account, saved before the queue
+    // changes ("committing") so a crash in between still finds it. The chat
+    // draws the move's divider just before that message.
+    var continuationQueueID: String?
     var continuationID: String?
     var stripped = false
     var error: String?
@@ -124,6 +127,9 @@ struct SessionMoveReceipt: Decodable, Equatable, Sendable {
         var resetsAt: Double?
         var at: Double
     }
+    // A model limit is kept per model: it blocks that model on the account,
+    // not the account.
+    static func limitKey(_ sourceID: String, model: String?) -> String { model.map { sourceID + "\n" + $0 } ?? sourceID }
     struct Saved: Codable, Equatable {
         var version = 1
         var enabled = true
@@ -206,9 +212,9 @@ struct SessionMoveReceipt: Decodable, Equatable, Sendable {
         update { $0.order[provider] = ids }
     }
 
-    func record(_ limit: UsageLimit, sourceID: String) {
-        let at = clock().timeIntervalSince1970
-        update { $0.limits[sourceID] = AccountLimit(kind: limit.kind, resetsAt: limit.resetsAt, at: at) }
+    func record(_ limit: UsageLimit, sourceID: String, model: String = "") {
+        let at = clock().timeIntervalSince1970, key = Self.limitKey(sourceID, model: limit.kind == "model" ? model : nil)
+        update { $0.limits[key] = AccountLimit(kind: limit.kind, resetsAt: limit.resetsAt, at: at) }
     }
     func record(_ meter: UsageMeter, sourceID: String) { meters[sourceID] = Meter(meter: meter, at: clock().timeIntervalSince1970) }
     func wait(_ sessionID: String, until reset: Double?) { update { $0.waiting[sessionID] = reset ?? 0 } }
@@ -218,35 +224,37 @@ struct SessionMoveReceipt: Decodable, Equatable, Sendable {
         update { $0.waiting[from] = nil; $0.waiting[to] = value }
     }
 
-    // A session or weekly window at 100% blocks the account; a model's own
-    // window doesn't.
-    static func block(_ windows: [UsageWindow], blocked: Bool, resetsAt: Double?) -> AccountBlock? {
+    // Whether a meter or check blocks the account is the helper's call: it
+    // knows when credits or paid overage cover the work. The windows only
+    // say which limit it is and when the full ones reset.
+    static func block(_ windows: [UsageWindow], resetsAt: Double?) -> AccountBlock {
         let full = windows.filter { ["session", "weekly"].contains($0.kind) && $0.usedPercent >= 100 }
-        guard blocked || !full.isEmpty else { return nil }
         let reset = full.compactMap(\.resetsAt).max() ?? resetsAt
         return AccountBlock(kind: full.contains { $0.kind == "weekly" } ? "weekly" : full.isEmpty ? "unknown" : "session", resetsAt: reset)
     }
     // The newest thing Camp learned about this profile decides: a usage
     // check, a live meter or a limit, which wins a tie. A block ends at its
-    // reset time.
-    func ownBlock(_ sourceID: String) -> AccountBlock? {
+    // reset time. A model's own limit blocks only turns on that model, until
+    // its reset, or without one until a newer check.
+    func ownBlock(_ sourceID: String, model: String? = nil) -> AccountBlock? {
         var latest: (at: Double, block: AccountBlock?)?
         func consider(_ at: Double, _ block: AccountBlock?) { if latest == nil || at >= latest!.at { latest = (at, block) } }
-        if let value = usage[sourceID], value.checkedAt > 0, value.usageSource != "none" || value.usageAllowed != nil {
-            consider(value.checkedAt, Self.block(value.windows, blocked: value.blocked || value.usageAllowed == false, resetsAt: value.resetsAt))
-        }
-        if let live = meters[sourceID] { consider(live.at, Self.block(live.meter.windows, blocked: live.meter.blocked, resetsAt: nil)) }
+        let checked = usage[sourceID].flatMap { $0.checkedAt > 0 && ($0.usageSource != "none" || $0.usageAllowed != nil) ? $0 : nil }
+        if let value = checked { consider(value.checkedAt, value.blocked ? Self.block(value.windows, resetsAt: value.resetsAt) : nil) }
+        if let live = meters[sourceID] { consider(live.at, live.meter.blocked ? Self.block(live.meter.windows, resetsAt: nil) : nil) }
         if let limit = saved.limits[sourceID] { consider(limit.at, AccountBlock(kind: limit.kind, resetsAt: limit.resetsAt)) }
-        guard let block = latest?.block else { return nil }
-        if let reset = block.resetsAt, reset <= clock().timeIntervalSince1970 { return nil }
-        return block
+        let now = clock().timeIntervalSince1970
+        if let block = latest?.block, block.resetsAt.map({ $0 > now }) ?? true { return block }
+        guard let model, let limit = saved.limits[Self.limitKey(sourceID, model: model)] else { return nil }
+        if let reset = limit.resetsAt { return reset > now ? AccountBlock(kind: "model", resetsAt: reset) : nil }
+        return limit.at >= (checked?.checkedAt ?? 0) ? AccountBlock(kind: "model", resetsAt: nil) : nil
     }
     // Profiles on one account share its limits.
-    func block(_ sourceID: String, sources: [CampSource]) -> AccountBlock? {
-        if let own = ownBlock(sourceID) { return own }
+    func block(_ sourceID: String, sources: [CampSource], model: String? = nil) -> AccountBlock? {
+        if let own = ownBlock(sourceID, model: model) { return own }
         guard let key = usage[sourceID]?.accountKey else { return nil }
         for source in sources where source.id != sourceID && usage[source.id]?.accountKey == key {
-            if let shared = ownBlock(source.id) { return shared }
+            if let shared = ownBlock(source.id, model: model) { return shared }
         }
         return nil
     }
@@ -259,10 +267,10 @@ struct SessionMoveReceipt: Decodable, Equatable, Sendable {
     }
     // The next profile to continue on: same provider, another account, not
     // blocked; a free one first, else the first busy one to queue on.
-    func target(from source: CampSource, sources: [CampSource], busy: (CampSource) -> Bool) -> CampSource? {
+    func target(from source: CampSource, sources: [CampSource], model: String? = nil, busy: (CampSource) -> Bool) -> CampSource? {
         let key = usage[source.id]?.accountKey
         let candidates = ordered(source.provider, sources).filter { candidate in
-            candidate.id != source.id && participates(candidate) && block(candidate.id, sources: sources) == nil &&
+            candidate.id != source.id && participates(candidate) && block(candidate.id, sources: sources, model: model) == nil &&
                 (key == nil || usage[candidate.id]?.accountKey != key)
         }
         return candidates.first { !busy($0) } ?? candidates.first
@@ -304,6 +312,14 @@ struct SessionMoveReceipt: Decodable, Equatable, Sendable {
         try write(JSONEncoder().encode(SavedMoves(moves: next)), to: movesFile)
         moves = next
     }
+    // A turn the old copy accepted shows that no move fenced it: moves from
+    // it that never finished are over.
+    func abandonPlanned(from sessionID: String) {
+        for var move in moves where move.phase == "planned" && move.from == sessionID {
+            move.phase = "failed"; move.error = move.error ?? "The session went on in its own profile"
+            try? save(move)
+        }
+    }
     // Committed moves leave their source behind: those cards are hidden, and
     // the newest copy of each chain is kept on the board.
     func moveIndex() -> (away: Set<String>, current: Set<String>) {
@@ -340,15 +356,34 @@ struct SessionMoveReceipt: Decodable, Equatable, Sendable {
         if calendar.isDate(date, inSameDayAs: now) { return date.formatted(date: .omitted, time: .shortened) }
         return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
-    // "Weekly limit on .codex until Oct 28, 5:53 PM. Continued on .codex-pipeline"
-    static func dividerText(_ move: SessionMove) -> String {
+    // "at 2:52 AM" today, otherwise "Oct 26 at 2:52 AM".
+    static func whenText(_ epoch: Double, now: Date, calendar: Calendar = .current) -> String {
+        let date = Date(timeIntervalSince1970: epoch), time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(date, inSameDayAs: now) { return "at " + time }
+        return date.formatted(.dateTime.month(.abbreviated).day()) + " at " + time
+    }
+    // "Weekly limit on .codex until Oct 28, 5:53 PM"
+    static func limitText(_ move: SessionMove) -> String {
         var text = limitName(move.kind) + " on " + move.fromLabel
         if let reset = move.resetsAt { text += " until " + resetText(reset, now: Date(timeIntervalSince1970: move.created)) }
-        return text + ". Continued on " + move.toLabel
+        return text
     }
+    // "Continued on .codex-pipeline · Weekly limit on .codex until Oct 28, 5:53 PM"
+    static func dividerText(_ move: SessionMove) -> String { "Continued on " + move.toLabel + " · " + limitText(move) }
+    // "Resumes at 2:52 AM", or nil when no reset is known.
+    func resumeText(_ reset: Double?) -> String? {
+        guard let reset, reset > 0 else { return nil }
+        return "Resumes " + Self.whenText(reset, now: clock())
+    }
+    // "Every Codex account is at its limit · Resumes at 2:52 AM"
     func waitingText(_ provider: String, reset: Double?) -> String {
-        let all = "Every \(provider) account is at its limit"
-        guard let reset, reset > 0 else { return all }
-        return all + ". The first one resets at " + Self.resetText(reset, now: clock())
+        ["Every \(provider) account is at its limit", resumeText(reset)].compactMap { $0 }.joined(separator: " · ")
+    }
+    // The card's shorter line: "Every account at its limit · Resumes 2:52 AM"
+    func waitingCardText(_ reset: Double?) -> String {
+        guard let reset, reset > 0 else { return "Every account at its limit" }
+        let date = Date(timeIntervalSince1970: reset)
+        let when = Calendar.current.isDate(date, inSameDayAs: clock()) ? date.formatted(date: .omitted, time: .shortened) : date.formatted(.dateTime.month(.abbreviated).day())
+        return "Every account at its limit · Resumes " + when
     }
 }

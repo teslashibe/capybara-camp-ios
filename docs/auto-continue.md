@@ -91,11 +91,15 @@ The app reads `profile-usage` once a provider has two or more local profiles,
 when the Accounts tab opens or Check again is pressed, and before a move when
 the last read is more than ten minutes old. Live `usage` meters and `limit`
 events from Camp's own turns update the same record. For each profile the
-newest of these decides: a session or weekly window at 100%, `blocked`,
-`usageAllowed: false` or a limit blocks it until its reset time, and a limit
-wins a tie. A model's own window doesn't block the account. A Claude read with
-`usageSource: "none"` doesn't clear a limit Camp saw. Profiles with the same
-`accountKey` share their blocks, and a profile Camp hasn't read yet is tried.
+newest of these decides: a check or meter the helper marked `blocked`, or a
+limit, blocks it until its reset time, and a limit wins a tie. Whether a check
+or meter blocks is the helper's call, because it knows when Codex credits or
+Claude's paid overage cover the work; the windows only name the limit and its
+reset. A model's own window doesn't block the account, and a model's own limit
+blocks only turns on that model (the model Camp chose, else the session's)
+until its reset. A Claude read with `usageSource: "none"` doesn't clear a limit
+Camp saw. Profiles with the same `accountKey` share their blocks, and a profile
+Camp hasn't read yet is tried.
 
 ## Moving a session
 
@@ -139,21 +143,30 @@ The card keeps its place on the board. Camp re-keys its own records from the old
 session key to the new one (board position, model and effort choices, context
 drafts, permissions, queued prompts, notifications), records the move in
 `<support>/session-moves.json`, and shows one line in the chat where the move
-happened: "Weekly limit on .codex until Oct 28, 5:53 PM. Continued on
-.codex-pipeline". The card does not move to Needs you. Queued prompts follow the
-session.
+happened: "Continued on .codex-pipeline · Weekly limit on .codex until Oct 28,
+5:53 PM". The card does not move to Needs you. Queued prompts follow the
+session. A turn sent while the queue was paused runs alone on the new account:
+the prompts queued behind it keep waiting for Resume queue.
 
 New turns also skip blocked profiles up front: if the session's profile is
-blocked when a prompt is sent, Camp moves first and then sends.
+blocked and another account is free when a prompt is sent, Camp moves first and
+then sends. If the account check Camp runs before that move finds the
+session's own profile free after all, the prompt goes out there. With no other
+account free Camp sends anyway and lets the provider decide, since credits or
+paid overage may still cover the turn.
 
-If no other account is free, the card goes to Needs you with "Every Codex account
-is at its limit. The first one resets at 5:53 PM", and the queue waits until a
-reset time passes.
+If no other account is free after a limit, the card goes to Needs you and reads
+"Every account at its limit · Resumes 5:53 PM", the chat's queue says "Every
+Codex account is at its limit · Resumes at 5:53 PM", and the queue waits until
+a reset time passes.
 
 ### How the app runs it
 
 Camp's own chat turns take part: a prompt sent from the chat or its queue in a
-local session on a subscription profile. Plans and their implementations,
+local session whose own profile takes part (signed in with a subscription, or
+not read yet, and not left out). An API-key profile's sessions never move, and
+neither does a `quota` limit, which only a Codex API key reports. Plans and
+their implementations,
 model provider profiles, sessions shared with a Camp and teammates' requests
 keep the old behaviour, and so does every session while the switch is off. A
 profile left out in the Accounts tab is never chosen, and its own sessions stop
@@ -162,35 +175,43 @@ at a limit as before.
 The next profile is the first one in the list of the same provider that is not
 left out, is signed in with a subscription (or hasn't been read yet), is not on
 the limited account and is not blocked. A profile running another Camp turn is
-passed over for a free one. When every candidate is busy, Camp moves to the
-first and parks the continuation in the session's queue until that profile is
-free.
+passed over for a free one, and so is a profile a parked continuation waits
+for or where a queued prompt is still resolving its attached context. When
+every candidate is busy, Camp moves to the first and parks the continuation in
+the session's queue until that profile is free.
 
 When a turn ends with a `limit` event:
 
 1. The prompt becomes the session's first queued prompt in the `moving` state,
-   and the card stays in In progress as "Continuing on another account".
+   and the card stays in In progress as "Continuing on another account". When
+   the queue was paused, the prompt is marked to run alone.
 2. Camp saves a planned move in `<support>/session-moves.json` with a new
    `moveID` and the turn's `attemptID`.
 3. If the session has permissions, Camp reads the execution context for the new
    profile and folder. The grant keeps its revision, so queued prompts still
    match it.
 4. `session-move` copies and fences the session.
-5. Camp commits the move. Until the feed lists the copy, Camp shows a card for
+5. Camp saves the continuation's queue id and attempt id with the move (phase
+   `committing`) before it changes the queue, then commits the move. Until the
+   feed lists the copy, Camp shows a card for
    the new key. The board column, model and effort choices, unsent context,
    composer draft, permissions, queued prompts, a reset wait, the project and
    notifications move to the new key, and the old copy leaves the board. An
    open chat follows the session without reloading. Every step does nothing
    when it already ran.
 6. The queued prompt becomes the prompt from the table above, and the queue runs
-   on the new profile.
+   on the new profile. A prompt marked to run alone pauses the queue once it
+   starts. A continuation whose profile another turn took meanwhile parks
+   until that profile is free, instead of pausing the queue.
 
 The divider sits just above the message Camp sent on the new account, found by
 its attempt id (`continuationID` in the move record). Claude uses that id as
 the message id. Codex keeps it as the message's `clientId`, which the
 `transcript` action returns as `clientID` once Codex has built the thread's
 history database. While the continuation waits in the queue, the divider is at
-the end of the chat.
+the end of the chat. A prompt Camp wrote ("Answer my last message", "Continue
+where you stopped") is labelled Camp in the chat and "Sent by Camp to
+continue" in the queue.
 
 Each move adds an info notice, "Continued on .codex-pipeline", with the divider
 text as its detail. A successful move never sends the card to Needs you.
@@ -200,20 +221,37 @@ waits as `moving` while Camp moves the session, and then goes out unchanged
 with its attempt id.
 
 When every account is blocked, the card goes to Needs you with an attention
-notice and the queue pauses with the prompt first. The message drops its second
-sentence when no reset time is known. A prompt the provider accepted waits as
+notice, "Every Codex account is at its limit" with "Resumes at 5:53 PM" as its
+detail, and the queue pauses with the prompt first. The texts drop the reset
+part when no reset time is known. A prompt the provider accepted waits as
 "Answer my last message" or "Continue where you stopped". When the first reset
 passes, Camp resumes the queue on its own, and it checks again after Check
 again and at launch. The prompt then runs on the profile that reset, or Camp
-moves first when a different profile is free.
+moves first when a different profile is free. If every account is still
+blocked when a reset passes, the session waits for the next reset instead.
 
 A move that fails stops the turn as it would without auto-continue: Needs you,
-the queue paused, the prompt marked for review (or still waiting when it was
-never sent), and the helper's message.
+the queue paused, and the prompt marked for review (or still waiting when it
+was never sent). The reason stays on that queued prompt, "Couldn't continue on
+.codex-pipeline · " and the helper's message, and is the attention notice's
+detail.
 
 After a quit or crash, the next launch runs a planned move again with its
-`moveID` and commits a moved one. Its queue stays paused, and a prompt that was
-moving waits for review.
+`moveID` and commits a moved or committing one. A move found there is never
+given up, because its first run may already have fenced the old copy, which
+then refuses to run:
+
+- If the new profile's permissions can't be approved, the move commits without
+  them, and the notice asks to set them again.
+- If the helper run fails again, the move stays planned, its queued prompt
+  shows the reason and an attention notice says "Couldn't finish continuing on
+  .codex-pipeline". It runs again at the next launch, or as soon as the old copy
+  refuses a send because a move fenced it. A turn the old copy runs ends the
+  move instead.
+
+After a recovered commit the queue stays paused, the card goes to Needs you
+with the notice "Finished an interrupted move to .codex-pipeline", and the
+moved prompt waits first in the queue, ready for Resume queue.
 
 ## Encrypted history
 
