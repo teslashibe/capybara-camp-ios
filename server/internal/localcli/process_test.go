@@ -57,6 +57,10 @@ func TestMain(m *testing.M) {
 		runConversationCodexFixture()
 	case "conversation-claude":
 		runConversationClaudeFixture()
+	case "usage-codex":
+		runUsageCodexFixture()
+	case "usage-claude":
+		runUsageClaudeFixture()
 	case "wait", "ignore-stop":
 		if mode == "ignore-stop" {
 			signal.Ignore(syscall.SIGTERM)

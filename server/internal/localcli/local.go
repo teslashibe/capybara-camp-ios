@@ -118,6 +118,9 @@ func (a *App) Run(ctx context.Context, action string, input io.Reader) (any, err
 	if action == "transfer-fences" {
 		return a.transferFences(ctx)
 	}
+	if action == "profile-usage" {
+		return a.profileUsage(ctx, input)
+	}
 	if strings.HasPrefix(action, "provider-") {
 		return a.providerAction(ctx, action, input)
 	}
