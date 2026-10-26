@@ -18,7 +18,7 @@ func TestLegacyImportDefaultsWithoutTypedHeader(t *testing.T) {
 	for _, folder := range []string{"sessions", "archived_sessions"} {
 		write(t, filepath.Join(root, folder, "one.jsonl"), `{"payload":{"id":"`+folder+`","cwd":"/tmp"}}`+"\n")
 	}
-	values, err := codexSessions(context.Background(), sourceFor(root, "Codex"))
+	values, err := codexSessions(context.Background(), sourceFor(root, "Codex"), tierCache{})
 	if err != nil || len(values) != 2 {
 		t.Fatal(values, err)
 	}

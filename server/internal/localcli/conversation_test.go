@@ -124,6 +124,22 @@ func TestCodexTurnPreviewPlanningAndOrderedStreaming(t *testing.T) {
 	}
 }
 
+func TestCodexReplyKeepsTheThreadsSettingsUnlessChosen(t *testing.T) {
+	f := &turnFixture{events: []map[string]any{codexCompleted()}}
+	_, emit := turnOutput()
+	grant := &contextGrant{sources: contextFixture(), server: map[string]any{"command": "/fixture/camp-local", "args": []any{"context-tool", "/fixture/context"}}}
+	requireApprovalOK(t, codexTurn(f, conversationRequest{Session: Session{SessionID: "original", CWD: "/tmp"}, Mode: "chat", Prompt: "Placeholder", grant: grant}, make(chan map[string]any), emit))
+	turn := f.calls[len(f.calls)-1]
+	if turn.method != "turn/start" {
+		t.Fatal(f.calls)
+	}
+	for _, key := range []string{"serviceTier", "effort", "model"} {
+		if _, ok := turn.params[key]; ok {
+			t.Fatal("An untouched reply overrode the thread's "+key, turn.params)
+		}
+	}
+}
+
 func TestCodexSteeringAndPreviewToolRejection(t *testing.T) {
 	f := &turnFixture{events: []map[string]any{{"id": 1, "method": "item/commandExecution/requestApproval"}, codexCompleted()}}
 	controls := make(chan map[string]any, 1)

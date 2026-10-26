@@ -165,7 +165,7 @@ INSERT INTO threads VALUES('child','Child','/tmp',1,'missing.jsonl','{"subagent"
 			t.Fatal(err)
 		}
 	}
-	entries, err := codexSessions(context.Background(), sourceFor(root, "Codex"))
+	entries, err := codexSessions(context.Background(), sourceFor(root, "Codex"), tierCache{})
 	if err != nil || len(entries) != 1 {
 		t.Fatal(entries, err)
 	}
@@ -198,7 +198,7 @@ func TestLegacyCodexAndHistoryFallback(t *testing.T) {
 	if detectProvider(root) != "Codex" {
 		t.Fatal("Archived profile not detected")
 	}
-	entries, err := codexSessions(context.Background(), sourceFor(root, "Codex"))
+	entries, err := codexSessions(context.Background(), sourceFor(root, "Codex"), tierCache{})
 	if err != nil || len(entries) != 1 || !entries[0].Archived {
 		t.Fatal(entries, err)
 	}
@@ -223,7 +223,7 @@ func TestClaudeTextOnlyHistoryAndDuplicateMessages(t *testing.T) {
 	write(t, filepath.Join(root, "projects", "p", "agent-child.jsonl"), "{}")
 	write(t, filepath.Join(root, "projects", "p", "side.jsonl"), `{"type":"user","isSidechain":true,"cwd":"/tmp","message":{"content":"child"}}`)
 	cache := map[string]cacheEntry{}
-	entries, err := claudeSessions(context.Background(), sourceFor(root, "Claude"), cache)
+	entries, err := claudeSessions(context.Background(), sourceFor(root, "Claude"), cache, nil)
 	if err != nil || len(entries) != 1 || entries[0].Title != "Hello" {
 		t.Fatal(entries, err)
 	}
@@ -233,7 +233,7 @@ func TestClaudeTextOnlyHistoryAndDuplicateMessages(t *testing.T) {
 	}
 	before := cache[path].Signature
 	write(t, path, text+"{}\n")
-	_, err = claudeSessions(context.Background(), sourceFor(root, "Claude"), cache)
+	_, err = claudeSessions(context.Background(), sourceFor(root, "Claude"), cache, nil)
 	if err != nil || reflect.DeepEqual(before, cache[path].Signature) {
 		t.Fatal("Append did not invalidate cache", err)
 	}

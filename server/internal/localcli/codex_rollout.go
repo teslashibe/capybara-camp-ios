@@ -178,11 +178,11 @@ type rolloutIndex struct {
 }
 
 func (r *rolloutIndex) consume(data []byte) {
-	if bytes.Contains(data, []byte(`"turn_context"`)) || bytes.Contains(data, []byte(`"thread_settings"`)) {
-		var record map[string]any
-		if json.Unmarshal(data, &record) == nil {
-			r.settings.consume("Codex", record)
-		}
+	var record map[string]any
+	if (bytes.Contains(data, []byte(`"turn_context"`)) || bytes.Contains(data, []byte(`"thread_settings"`))) && json.Unmarshal(data, &record) == nil {
+		r.settings.consume(record)
+	} else {
+		r.settings.other()
 	}
 	if r.sessionID == "" {
 		var v map[string]any
@@ -286,7 +286,9 @@ func (r *rolloutIndex) update(ctx context.Context, writer rolloutWriter, budget 
 	return r.state, used, nil
 }
 
-func codexSession(ctx context.Context, source Source, id, path string, metadata map[string]any) (Session, any) {
+// codexSession describes a thread as it is between turns: model and effort
+// from the threads columns and, when tiers can read it, the rollout's tier.
+func codexSession(ctx context.Context, source Source, id, path string, metadata map[string]any, tiers tierCache) (Session, any) {
 	row := map[string]any{}
 	for key, value := range metadata {
 		row[key] = value
@@ -300,7 +302,7 @@ func codexSession(ctx context.Context, source Source, id, path string, metadata 
 					return
 				}
 				names := []string{}
-				for _, name := range []string{"id", "title", "cwd", "rollout_path", "updated_at", "model", "source", "archived"} {
+				for _, name := range []string{"id", "title", "cwd", "rollout_path", "updated_at", "model", "reasoning_effort", "source", "archived"} {
 					if cols[name] {
 						names = append(names, name)
 					}
@@ -337,7 +339,8 @@ func codexSession(ctx context.Context, source Source, id, path string, metadata 
 	}
 	s := makeSession(source, id, title, str(row["cwd"]), path, updated)
 	s.Model = str(row["model"])
-	lastSettings(ctx, "Codex", path).apply(&s)
+	s.Effort = observedEffort(row["reasoning_effort"])
+	s.Speed = tiers.read(ctx, path)
 	s.Archived = boolean(row["archived"])
 	kind := row["source"]
 	if kind == nil {

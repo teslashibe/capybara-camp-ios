@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -255,7 +256,11 @@ func (a *App) sources() ([]Source, []string, error) {
 	return result, saved, nil
 }
 
-func codexSessions(ctx context.Context, source Source) ([]Session, error) {
+// Older threads keep model and effort from the threads columns with no tier;
+// Codex compresses their rollouts to .jsonl.zst, which Camp does not read.
+const codexTierRows = 1000
+
+func codexSessions(ctx context.Context, source Source, tiers tierCache) ([]Session, error) {
 	result := []Session{}
 	if isFile(filepath.Join(source.Root, "state_5.sqlite")) {
 		db, err := openReadDB(filepath.Join(source.Root, "state_5.sqlite"))
@@ -273,7 +278,7 @@ func codexSessions(ctx context.Context, source Source) ([]Session, error) {
 			}
 		}
 		selected := []string{"id", "title", "cwd", "updated_at", "rollout_path", "source"}
-		for _, name := range []string{"creator_account_id", "archived", "model"} {
+		for _, name := range []string{"creator_account_id", "archived", "model", "reasoning_effort"} {
 			if cols[name] {
 				selected = append(selected, name)
 			}
@@ -304,7 +309,13 @@ func codexSessions(ctx context.Context, source Source) ([]Session, error) {
 			s := makeSession(source, str(d["id"]), str(d["title"]), str(d["cwd"]), str(d["rollout_path"]), number(d["updated_at"]))
 			s.AccountID = str(d["creator_account_id"])
 			s.Archived = boolean(d["archived"])
+			// The columns follow settings changed since the last turn, so they
+			// are what an idle thread runs next. The tier is only in the rollout.
 			s.Model = str(d["model"])
+			s.Effort = observedEffort(d["reasoning_effort"])
+			if len(result) < codexTierRows {
+				s.Speed = tiers.read(ctx, s.Path)
+			}
 			result = append(result, s)
 		}
 		return result, rows.Err()
@@ -351,12 +362,55 @@ func codexSessions(ctx context.Context, source Source) ([]Session, error) {
 	return result, nil
 }
 
+// Bump importCacheVersion whenever a scan reads more from a transcript, so
+// sessions cached by an older reader are read again.
+const importCacheVersion = 2
+
+type importCache struct {
+	Version int                   `json:"version"`
+	Claude  map[string]cacheEntry `json:"claude"`
+	Codex   map[string]tierEntry  `json:"codex"`
+}
 type cacheEntry struct {
 	Signature []int64 `json:"signature"`
 	Session   Session `json:"session"`
+	// The transcript was searched for ultracode markers. Sessions with Claude
+	// Desktop settings skip that search.
+	Markers bool `json:"markers,omitempty"`
+}
+type tierEntry struct {
+	Signature []int64 `json:"signature"`
+	Speed     string  `json:"speed,omitempty"`
 }
 
-func claudeSessions(ctx context.Context, source Source, cache map[string]cacheEntry) ([]Session, error) {
+func fileSignature(path string) ([]int64, bool) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	return []int64{info.ModTime().UnixNano(), info.Size()}, true
+}
+
+// tierCache reads a rollout's tier again only when the file changed. seen
+// collects the entries still in use.
+type tierCache struct{ saved, seen map[string]tierEntry }
+
+func (c tierCache) read(ctx context.Context, path string) string {
+	signature, ok := fileSignature(path)
+	if !ok || c.saved == nil {
+		return ""
+	}
+	entry, ok := c.saved[path]
+	if !ok || !slices.Equal(entry.Signature, signature) {
+		entry = tierEntry{signature, codexRolloutTier(ctx, path)}
+	}
+	if ctx.Err() == nil {
+		c.seen[path] = entry
+	}
+	return entry.Speed
+}
+
+func claudeSessions(ctx context.Context, source Source, cache map[string]cacheEntry, metadata map[string]map[string]any) ([]Session, error) {
 	projects, err := os.ReadDir(filepath.Join(source.Root, "projects"))
 	if err != nil {
 		return nil, err
@@ -388,11 +442,12 @@ func claudeSessions(ctx context.Context, source Source, cache map[string]cacheEn
 				return nil, err
 			}
 			sig := []int64{stat.ModTime().UnixNano(), stat.Size()}
-			if old, ok := cache[path]; ok && len(old.Signature) == 2 && old.Signature[0] == sig[0] && old.Signature[1] == sig[1] {
+			id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+			markers := metadata[id] == nil
+			if old, ok := cache[path]; ok && slices.Equal(old.Signature, sig) && (old.Markers || !markers) {
 				result = append(result, old.Session)
 				continue
 			}
-			id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 			entry := entries[id]
 			cwd, title := str(entry["projectPath"]), str(entry["summary"])
 			if title == "" {
@@ -424,8 +479,8 @@ func claudeSessions(ctx context.Context, source Source, cache map[string]cacheEn
 				continue
 			}
 			s := makeSession(source, id, title, cwd, path, float64(stat.ModTime().UnixNano())/1e9)
-			lastSettings(ctx, "Claude", path).apply(&s)
-			cache[path] = cacheEntry{sig, s}
+			claudeTranscriptSettings(ctx, path, markers).apply(&s)
+			cache[path] = cacheEntry{sig, s, markers}
 			result = append(result, s)
 		}
 	}
@@ -462,10 +517,16 @@ func (a *App) Scan(ctx context.Context) (ImportResult, error) {
 		return result, err
 	}
 	result.Sources = sources
-	cache := map[string]cacheEntry{}
-	_ = readJSON(filepath.Join(a.Config.Support, "import-cache.json"), &cache)
-	if cache == nil {
-		cache = map[string]cacheEntry{}
+	var cache importCache
+	if readJSON(filepath.Join(a.Config.Support, "import-cache.json"), &cache) != nil || cache.Version != importCacheVersion {
+		cache = importCache{}
+	}
+	if cache.Claude == nil {
+		cache.Claude = map[string]cacheEntry{}
+	}
+	tiers := tierCache{saved: cache.Codex, seen: map[string]tierEntry{}}
+	if tiers.saved == nil {
+		tiers.saved = map[string]tierEntry{}
 	}
 	discovered := map[string]bool{}
 	for _, s := range sources {
@@ -485,10 +546,14 @@ func (a *App) Scan(ctx context.Context) (ImportResult, error) {
 			return result, err
 		}
 		var sessions []Session
+		home := filepath.Dir(source.Root)
 		if source.Provider == "Codex" {
-			sessions, err = codexSessions(ctx, source)
+			sessions, err = codexSessions(ctx, source, tiers)
 		} else {
-			sessions, err = claudeSessions(ctx, source, cache)
+			if metadata[home] == nil {
+				metadata[home] = claudeMetadata(home)
+			}
+			sessions, err = claudeSessions(ctx, source, cache.Claude, metadata[home])
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -499,18 +564,12 @@ func (a *App) Scan(ctx context.Context) (ImportResult, error) {
 			continue
 		}
 		if source.Provider == "Claude" {
-			home := filepath.Dir(source.Root)
-			if metadata[home] == nil {
-				metadata[home] = claudeMetadata(home)
-			}
 			for j := range sessions {
 				meta := metadata[home][sessions[j].SessionID]
 				if value := str(meta["title"]); value != "" {
 					sessions[j].Title = titleFor(value)
 				}
-				if sessions[j].Model == "" {
-					sessions[j].Model = str(meta["model"])
-				}
+				claudeDesktopSettings(&sessions[j], meta)
 			}
 		}
 		for _, s := range sessions {
@@ -542,6 +601,7 @@ func (a *App) Scan(ctx context.Context) (ImportResult, error) {
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
+	cache.Version, cache.Codex = importCacheVersion, tiers.seen
 	if err := saveJSON(filepath.Join(a.Config.Support, "import-cache.json"), cache); err != nil {
 		return result, err
 	}
