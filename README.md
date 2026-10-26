@@ -25,7 +25,7 @@ defines the full release scope.
 - Resume conversations through the installed provider CLI and its existing login
 - Stream Camp-started replies, steer a running turn, and queue prompts
 - Choose the model, effort and supported speed for the next reply
-- Discover new sessions automatically and follow open transcript changes as the CLI writes them
+- See new, renamed and archived sessions as Codex and Claude save them, and follow open transcripts as the CLI writes them ([live session feed](docs/session-feed.md))
 - Run Codex against Venice AI, OpenRouter, Hugging Face or a custom OpenAI-compatible endpoint, each as its own profile ([model providers](docs/model-providers.md))
 
 The public preview disables tools, hooks and MCP servers in Camp-started
@@ -93,8 +93,9 @@ Click a card to open chat. Send with **Command–Return**. During a local Camp
 reply, **Command–Return** steers it and **Command–Shift–Return** queues the next
 prompt. Local queues stay paused after a restart until you resume them.
 
-New sessions are checked every 30 seconds; large libraries can take longer to
-read. Open transcripts use filesystem notifications. Chats open at the bottom
+New, renamed and archived sessions appear as Codex and Claude save them,
+usually within a fraction of a second; the first read of a large library takes
+longer. Open transcripts use filesystem notifications. Chats open at the bottom
 and follow incoming output. The main chat and its sub-agents appear above the
 ten most recent sessions; use `@` to find older context. A saved sub-agent
 transcript alone is not evidence that it is currently running.
@@ -513,6 +514,7 @@ schema and removes it on exit. It must never point at production.
 | [Process isolation](docs/process-isolation.md) | Linux security boundary and runtime checks |
 | [Server API](server/README.md) | Go service, authentication and durable request contract |
 | [Go local helper](docs/go-local-helper.md) | Local runtime, bounded imports and migration evidence |
+| [Live session feed](docs/session-feed.md) | How local sessions stay current without polling |
 | [UI audit](docs/ui-audit.md) | Design comparison and native test evidence |
 | [V1 delivery status](docs/v1-status.md) | Implemented work and open release gates |
 | [Release procedure](docs/releasing.md) | Signing, packaging, GitHub and website verification |
