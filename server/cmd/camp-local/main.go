@@ -32,7 +32,7 @@ func main() {
 	var result any
 	if err == nil {
 		app := localcli.New(cfg)
-		if len(os.Args) == 2 && (os.Args[1] == "conversation" || os.Args[1] == "transfer-source") {
+		if len(os.Args) == 2 && (os.Args[1] == "conversation" || os.Args[1] == "transfer-source" || os.Args[1] == "session-feed") {
 			var input, output *os.File
 			input, err = pollableInput(os.Stdin)
 			if err == nil {
@@ -45,6 +45,8 @@ func main() {
 				defer stopIO()
 				if os.Args[1] == "transfer-source" {
 					err = app.HoldTransferSource(ctx, input, output)
+				} else if os.Args[1] == "session-feed" {
+					err = app.SessionFeed(ctx, input, output)
 				} else {
 					err = app.Conversation(ctx, input, output)
 				}

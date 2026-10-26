@@ -147,7 +147,7 @@ extension CampStore {
                 self.notifications.record(key: "turn:" + placeholder.id, sessionID: current.id, title: current.title,
                     kind: result.state == "completed" ? "finished" : "attention", messageID: run.messages.last(where: { $0.role == "assistant" })?.id)
             }
-            // The next scan finds the thread's transcript and title.
+            // The feed shows the thread once Codex commits it; a rescan confirms it.
             self.refresh()
             self.sharing.localChanged(); self.cloud.worker.scan(); self.planning.drain()
         }
