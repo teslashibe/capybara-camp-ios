@@ -2,9 +2,10 @@
 
 October 22, 2026 · [Release epic](https://github.com/teslashibe/capybara-camp/issues/1)
 
-V1 is not released. The public app and website still describe v0.0.1. Local
-development builds contain more functionality, but implementation, deployment
-and acceptance are separate milestones.
+October 26: v1.5.0 ships the work below as an ad-hoc signed universal build,
+before the remaining gates ([release notes](../releases/v1.5.0.md)). A notarized
+V1 release still needs every open gate in this document. Implementation,
+deployment and acceptance remain separate milestones.
 
 Owner scope change, October 22: memory and Cortex consolidation are deferred
 until Cortex is ready. They are not V1 acceptance gates. Shared Markdown skills
@@ -669,7 +670,7 @@ Desktop-banner presentation and the full final UI review remain open.
 The separate arm64 development app, `build/Capybara Camp V1 Preview.app`, now
 builds with its bundled Go helper and the existing development signing identity.
 Strict deep signature verification passes. It uses a separate preview bundle
-identifier and retains version 0.0.1; it is not a notarized V1 distribution.
+identifier and kept version 0.0.1; it was not a notarized V1 distribution.
 
 Native import preparation now validates all saved versions, local quotes,
 planner bindings and copied implementation transcripts before creating the
@@ -1105,7 +1106,7 @@ recorded implementation and acceptance evidence, not just an updated spec.
    independent GitHub accounts and execution with the owning Mac offline.
 7. **Pending — release**: Developer ID signing and notarization, universal
    artifacts and checksums, thorough README/setup/operator documentation and
-   committed v1.0.0 notes. Push the finished code, tag the tested commit, publish
+   committed release notes. Push the finished code, tag the tested commit, publish
    the GitHub release, and verify its tag, downloadable artifacts and checksums.
    Update the website with the shipped features and a recorded native demo
    with playback controls and reduced-motion support, then smoke-test the live

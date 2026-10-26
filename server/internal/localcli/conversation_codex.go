@@ -10,7 +10,7 @@ import (
 
 func codexTurn(connection turnConnection, request conversationRequest, controls <-chan map[string]any, emit func(map[string]any) error) error {
 	session := request.Session
-	if _, err := connection.RPC("initialize", map[string]any{"clientInfo": map[string]any{"name": "capybara_camp", "title": "Capybara Camp", "version": "0.0.1"}, "capabilities": map[string]any{"experimentalApi": true}}, 0); err != nil {
+	if _, err := connection.RPC("initialize", map[string]any{"clientInfo": map[string]any{"name": "capybara_camp", "title": "Capybara Camp", "version": campVersion}, "capabilities": map[string]any{"experimentalApi": true}}, 0); err != nil {
 		return err
 	}
 	if err := connection.Write(map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {

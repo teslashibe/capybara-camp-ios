@@ -1,6 +1,10 @@
 # Release procedure
 
-The next planned release is v1.0.0. It is not ready to publish. Keep the complete
+v1.5.0 is an ad-hoc signed universal build that is not notarized, like v0.0.1.
+It ships before the gates below. `tools/package-release.sh` has no mode for
+that build: `--development` marks its archive DEVELOPMENT, and `--release`
+requires Developer ID signing and notarization. The rest of this procedure
+describes the notarized release that those gates lead to. Keep the complete
 scope and acceptance evidence in [V1 delivery status](v1-status.md) and the
 [release epic](https://github.com/teslashibe/capybara-camp/issues/1). A successful
 build alone does not satisfy those gates.
@@ -26,7 +30,7 @@ discovery, onboarding, everyday use, account/Git connections, collaboration,
 cloud setup, data storage, troubleshooting and development commands. Recheck
 every documented command and local link.
 
-Write `releases/v1.0.0.md` with the shipped features, supported requirements,
+Write `releases/vVERSION.md` with the shipped features, supported requirements,
 upgrade/deployment steps, validation evidence and any actual limitations. The
 GitHub release must use those committed notes. Keep credentials and personal
 transcripts out of examples and recordings.
@@ -133,8 +137,8 @@ different commit or overwrite a published artifact.
 
 1. Push the finished branch and verify that its remote head is the accepted
    commit. Check the GitHub workflows for that commit.
-2. Create the `v1.0.0` tag on that commit, push the tag and verify its remote
-   target. Confirm that `VERSION` and the app metadata both say `1.0.0`.
+2. Create the `vVERSION` tag on that commit, push the tag and verify its remote
+   target. Confirm that `VERSION` and the app metadata both say the same version.
 3. Publish a GitHub release from that tag, using the committed notes and the
    final universal archive, setup documentation and `SHA256SUMS`.
 4. Read the release back from GitHub. Download the published files, verify their
@@ -142,18 +146,18 @@ different commit or overwrite a published artifact.
    test the downloaded app on the supported architectures.
 
 Use `gh` for release creation and inspection. The final creation command has
-this form once the tag and artifacts exist:
+this form once the tag and artifacts exist, with `X.Y.Z` replaced by `VERSION`:
 
 ```sh
-gh release create v1.0.0 --verify-tag \
+gh release create vX.Y.Z --verify-tag \
   --repo teslashibe/capybara-camp \
-  --title "Capybara Camp v1.0.0" \
-  --notes-file releases/v1.0.0.md \
-  dist/v1.0.0/Capybara-Camp-1.0.0-macos-universal.zip \
-  dist/v1.0.0/Capybara-Camp-Getting-Started.html \
-  dist/v1.0.0/RELEASE-NOTES.md \
-  dist/v1.0.0/BUILD-INFO.txt \
-  dist/v1.0.0/SHA256SUMS
+  --title "Capybara Camp vX.Y.Z" \
+  --notes-file releases/vX.Y.Z.md \
+  dist/vX.Y.Z/Capybara-Camp-X.Y.Z-macos-universal.zip \
+  dist/vX.Y.Z/Capybara-Camp-Getting-Started.html \
+  dist/vX.Y.Z/RELEASE-NOTES.md \
+  dist/vX.Y.Z/BUILD-INFO.txt \
+  dist/vX.Y.Z/SHA256SUMS
 ```
 
 If a publish request has an uncertain result, inspect the existing release and

@@ -144,11 +144,10 @@ provided by the templates.
 
 ## Connect desktop clients
 
-The V1 development desktop connection screen accepts the configured HTTPS origin.
+The desktop connection screen accepts the configured HTTPS origin.
 Each person signs in independently, joins the same Camp through an invitation,
 and explicitly shares selected sessions. Local provider logins stay on their
 owning Macs. The cloud account flow creates separate, owner-bound
 installations and runs the official CLIs in isolated Linux workloads. Choosing
-Cloud does not share account credentials with other members. The connection
-screen is not in v0.0.1. Follow [execution locations](execution-locations.md)
+Cloud does not share account credentials with other members. Follow [execution locations](execution-locations.md)
 for the native assignment flow and its remaining transfer limits.

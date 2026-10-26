@@ -209,7 +209,7 @@ func (a *App) permissionCatalog(ctx context.Context, s Session) (PermissionCatal
 		return result, err
 	}
 	defer c.Close()
-	if _, err = c.RPC("initialize", map[string]any{"clientInfo": map[string]any{"name": "capybara_permissions", "version": "0.0.1"}, "capabilities": map[string]any{"experimentalApi": true}}, 0); err != nil {
+	if _, err = c.RPC("initialize", map[string]any{"clientInfo": map[string]any{"name": "capybara_permissions", "version": campVersion}, "capabilities": map[string]any{"experimentalApi": true}}, 0); err != nil {
 		return result, err
 	}
 	if err = c.Write(map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {

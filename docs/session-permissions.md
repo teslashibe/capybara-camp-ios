@@ -1,7 +1,7 @@
 # Session permissions
 
-Local V1 development supports explicit permission settings for imported sessions
-and plan implementations. The public v0.0.1 release remains a chat-only preview.
+Camp supports explicit permission settings for imported local sessions and plan
+implementations.
 
 Open Permissions from a card's menu or the shield button in chat. Existing
 imports keep Chat preview only enabled until the user explicitly applies project

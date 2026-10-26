@@ -155,7 +155,7 @@ func (a *App) codexProfileUsage(ctx context.Context, result *ProfileUsage) {
 	}
 	defer c.Close()
 	unavailable := "Codex couldn't read this account"
-	if _, err = c.RPC("initialize", map[string]any{"clientInfo": map[string]any{"name": "capybara_usage", "version": "0.0.1"}, "capabilities": map[string]any{"experimentalApi": true}}, 0); err != nil {
+	if _, err = c.RPC("initialize", map[string]any{"clientInfo": map[string]any{"name": "capybara_usage", "version": campVersion}, "capabilities": map[string]any{"experimentalApi": true}}, 0); err != nil {
 		result.Error = unavailable
 		return
 	}

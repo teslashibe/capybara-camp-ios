@@ -16,6 +16,10 @@ import (
 	"github.com/teslashibe/capybara-camp/server/internal/processguard"
 )
 
+// campVersion is the Camp version the helper reports to Codex as its client.
+// build.sh stamps it from VERSION; test and fixture builds report "dev".
+var campVersion = "dev"
+
 // Every invocation chooses one profile. Ambient credentials and tuning must
 // never override that selection, including when the app was opened in a shell.
 func (a *App) runtimeEnvironment(s Session) []string {

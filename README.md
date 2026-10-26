@@ -7,15 +7,18 @@ Your Camp for big ideas
 A native Mac app for your Codex and Claude Code sessions. Find a conversation,
 put it on a Kanban board, and pick it up in chat.
 
-[Get started](https://capybaracamp.com/) · [Download v0.0.1](https://github.com/teslashibe/capybara-camp/releases/tag/v0.0.1) · [Release notes](releases/v0.0.1.md)
+[Get started](https://capybaracamp.com/) · [Download v1.5.0](https://github.com/teslashibe/capybara-camp/releases/tag/v1.5.0) · [Release notes](releases/v1.5.0.md)
 
 ## Release status
 
-**v0.0.1 is the published chat-only preview. V1 is in development and is not
-released.** The source branch includes features that the v0.0.1 download does
-not have. The [V1 delivery status](docs/v1-status.md) records what is implemented,
-tested and still required; the [release epic](https://github.com/teslashibe/capybara-camp/issues/1)
-defines the full release scope.
+v1.5.0 is the current release. It is a universal macOS build, ad-hoc signed
+and not notarized by Apple. Every local feature works without a Camp account.
+The hosted Camp server at `https://api.capybaracamp.com` is in an invite-only
+pilot, so sharing needs an invitation or your own server. Cloud execution needs
+a self-hosted server with isolated runners and has not passed live acceptance.
+The [V1 delivery status](docs/v1-status.md) records what is implemented, tested
+and still required for a notarized release; the [release epic](https://github.com/teslashibe/capybara-camp/issues/1)
+defines the full scope.
 
 ## Local sessions
 
@@ -28,9 +31,10 @@ defines the full release scope.
 - See new, renamed and archived sessions as Codex and Claude save them, and follow open transcripts as the CLI writes them ([live session feed](docs/session-feed.md))
 - Run Codex against Venice AI, OpenRouter, Hugging Face or a custom OpenAI-compatible endpoint, each as its own profile ([model providers](docs/model-providers.md))
 
-The public preview disables tools, hooks and MCP servers in Camp-started
-sessions. V1 development adds explicit [session permissions](docs/session-permissions.md)
-and approved plan implementation. A session owned by another app must be
+Camp-started sessions begin in chat preview mode, with tools, hooks and MCP
+servers off. [Session permissions](docs/session-permissions.md) turn on project
+tools for a session after an explicit choice, and an approved plan runs its
+implementation with the permissions you approve. A session owned by another app must be
 released there before Camp can send into it. External terminal conversations
 update when their CLI saves text; Camp cannot display tokens that the CLI has
 not written or exposed through its activity interface.
@@ -44,17 +48,26 @@ not written or exposed through its activity interface.
 
 Provider subscriptions, login and model availability remain with the provider. You only need the CLI for the provider you want to use. Model provider profiles need Codex CLI 0.163 or later and an API key from the provider.
 
-## Download the public preview
+## Install
 
-The [v0.0.1 release](https://github.com/teslashibe/capybara-camp/releases/tag/v0.0.1)
-includes a universal macOS ZIP and a SHA-256 checksum. Extract it and move
-**Capybara Camp.app** to Applications. That older release still requires Python
-3.11 and the provider CLI. Current source builds bundle the Go helper and do
-not require Python to build, test or run.
+Download `Capybara-Camp-1.5.0-macos-universal.zip` and `SHA256SUMS` from the
+[v1.5.0 release](https://github.com/teslashibe/capybara-camp/releases/tag/v1.5.0).
+In the download folder, check the ZIP with `shasum -a 256 -c SHA256SUMS --ignore-missing`,
+then extract it and move **Capybara Camp.app** to Applications. One app runs on
+Apple silicon and Intel. It bundles its Go helper and does not need Python.
 
-v0.0.1 is ad-hoc signed and is not notarized by Apple. macOS may block a
-downloaded copy. Review Apple's [instructions for opening an app from an unidentified developer](https://support.apple.com/en-us/102445),
-or build from source below. Camp does not change Gatekeeper settings.
+v1.5.0 is ad-hoc signed and is not notarized by Apple, so macOS blocks the first
+open of a downloaded copy. Try to open it once, then choose **Open Anyway** in
+System Settings → Privacy & Security. You can instead clear the download
+quarantine in Terminal, but only for a copy whose checksum matched:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Capybara Camp.app"
+```
+
+Apple's [instructions for opening an app from an unidentified developer](https://support.apple.com/en-us/102445)
+cover the same steps. Camp does not change Gatekeeper settings. To avoid the
+download altogether, build from source below.
 
 ## Build from source
 
@@ -71,9 +84,8 @@ This builds the checked-out source for your Mac's architecture. Go is needed
 on the build machine only; the app includes its local helper. For both Apple
 silicon and Intel, use `./build.sh --universal`.
 
-The current unreleased V1 work is on `codex/capybara-v1`. To try that work,
-switch to that branch before building. The default branch and published
-download may be behind the development branch.
+To build exactly what v1.5.0 shipped, run `git checkout v1.5.0` before
+building. The default branch can move ahead of the latest release.
 
 The [seven-step onboarding flow](docs/onboarding.md) discovers local profiles,
 then offers optional Camp sign-in, cloud provider accounts, GitHub, a project
@@ -120,7 +132,7 @@ untouched control keeps the session's own setting and names it, for example
 Claude reply names the session's last effort, and Fast when the session last ran
 Fast, because Claude Code resumes at its settings default. Camp replies do not
 use Ultracode.
-In the V1 chat header, they form a compact group; click anywhere inside a
+In the chat header, they form a compact group; click anywhere inside a
 field to open its menu. At narrow window sizes the group moves below the chat
 title so the controls remain readable.
 Running activity uses settings reported by the provider when available. An
@@ -129,7 +141,7 @@ editor accepts macOS Dictation as live text.
 
 ### Plans and projects
 
-In V1 development, **Plan** uses one model. **Plan with comparison** uses two
+**Plan** uses one model. **Plan with comparison** uses two
 independent drafts, one review from each provider and a combined plan. Choose
 profiles and model settings for the planners, attach session context with `@`,
 and keep the planning card running in the background. Start over preserves the
@@ -144,8 +156,8 @@ review its model/settings and prepared location, then ask its owner to approve
 before starting. The implementation chat supports follow-ups, `@` context and
 owner approvals. A teammate's follow-up waits for the executor owner's approval;
 the card shows executing work and its reported settings. Failed submissions keep
-their prompt for recovery. These flows are in local acceptance testing, not the
-published preview.
+their prompt for recovery. These shared flows have passed tests with two accounts
+on one Mac against a local server; the two-Mac acceptance run is still open.
 
 [Projects](docs/projects.md) group tickets for a client or body of work across
 repositories. Assigning a project does not move a working directory or grant
@@ -162,14 +174,13 @@ session on this Mac, then apply the selection. Other planner settings and
 attached context stay unchanged.
 Running shared plans show each provider's output as it arrives, with reported
 model settings. Reopening the plan replays its saved stream; access changes
-hide the affected output. Native visual and live cloud validation are still
-required before V1 release.
+hide the affected output. Native visual and live cloud validation are still open.
 
 Memory and Cortex consolidation are deferred until Cortex is ready. V1 has no
 memory API, consolidation action or Cortex service dependency. Shared Markdown
 skills remain in scope. See the [deferral record](docs/memory.md).
 
-In the development build, choose **Save to Camp** from a local planning or
+Choose **Save to Camp** from a local planning or
 implementation card's menu, or the cloud icon in the plan window. Review the
 destination project and choose **Save privately**. Camp copies the saved plan
 revisions, quoted context, implementation chats, attempts and model settings
@@ -186,7 +197,7 @@ in a new draft; removing a source there leaves the saved version intact.
 Source copies are read-only and stay under their parent plan. Profile paths,
 credentials and project files are excluded from this history import. Continuing
 with an agent requires a new, reviewed execution assignment. Native visual
-acceptance and two-Mac validation remain release gates.
+acceptance and two-Mac validation are still open.
 
 ### Default execution settings
 
@@ -230,16 +241,39 @@ overage isn't treated as blocked. If every account is at its limit, the card
 moves to **Needs you**, says when it resumes, and its queue resumes on its own
 when the first account resets.
 
-Open **Manage sources → Usage limits** to turn this off, drag the profiles into the
-order Camp should try, leave a profile out, and see each account's usage and
-reset times. Model provider profiles don't take part. See
-[auto-continue](docs/auto-continue.md) for the details.
+Auto-continue is on by default. Open **Manage sources → Usage limits** to turn
+it off, drag the profiles into the order Camp should try, leave a profile out,
+and see each account's usage and reset times. It covers Camp's own chat turns
+in local sessions on subscription profiles. API-key and model provider profiles,
+plans and their implementations, shared sessions and the first turn of a New
+session stop at a limit as before. It has not yet been checked with two real
+accounts at their limits. See [auto-continue](docs/auto-continue.md) for the details.
+
+### Model providers and new sessions
+
+Open **Manage sources → Model providers**, or **Add a model provider…** in the
+sidebar's + menu, to run Codex against Venice AI, OpenRouter, Hugging Face or a
+custom endpoint that serves the OpenAI Responses API. Camp checks the key with
+the provider's model list and one short streaming request, keeps the key in the
+login Keychain, and creates a Codex profile named after the provider. Its
+sessions use the same chat, planning, implementation, permissions and queues as
+any other Codex session. Provider profiles need Codex 0.163 or later. They don't
+take attached `@` sessions yet, don't run teammates' requests and can't run in
+the cloud. See [model providers](docs/model-providers.md).
+
+**New session** in the header (⌘N) starts a Codex session in any Codex profile,
+provider profiles included. Choose the profile, model, project folder and first
+message, and whether Codex stays chat only or can edit that folder.
 
 ## Shared Camps and cloud execution
 
-These features are in the V1 source and still require the live acceptance work
-in [delivery status](docs/v1-status.md). No live cloud provider turn or production
-cloud deployment has been accepted for this release.
+Sharing works with any Camp server. The hosted server at
+`https://api.capybaracamp.com` is the app's default and accepts invited
+addresses only during the pilot; anyone else can run their own server from the
+[self-hosting](docs/self-hosting.md) guide. Cloud execution needs a server with
+the isolated runner overlay. No public runners are offered, and no live cloud
+provider turn has been accepted yet. The remaining acceptance work is in the
+[delivery status](docs/v1-status.md).
 
 Every collaborating Mac connects to the same HTTPS Camp service. Each person
 signs in with their own email, then creates or joins a Camp. On a session card,
@@ -428,9 +462,8 @@ login Keychain, and each Codex launch only sees a loopback token that stops
 working when the launch ends. See [model providers](docs/model-providers.md).
 
 Cloud-only conversations and unreadable files belonging to other macOS users
-are not imported. v0.0.1 does not upload transcripts. V1 uploads a session only
-after explicit sharing or an explicit private cloud copy. Private copies remain
-owner-only. Cloud provider sign-in creates separate encrypted credentials on
+are not imported. Camp uploads a session only after you share it or make an
+explicit private cloud copy. Private copies remain owner-only. Cloud provider sign-in creates separate encrypted credentials on
 the configured service; it does not upload a local credential directory.
 
 Normal builds use HTTPS and store Camp device credentials in the macOS
@@ -552,6 +585,7 @@ schema and removes it on exit. It must never point at production.
 | [Server API](server/README.md) | Go service, authentication and durable request contract |
 | [Go local helper](docs/go-local-helper.md) | Local runtime, bounded imports and migration evidence |
 | [Live session feed](docs/session-feed.md) | How local sessions stay current without polling |
+| [OpenCode harness](docs/opencode-harness.md) | Design spec for OpenCode sessions; nothing is built yet |
 | [UI audit](docs/ui-audit.md) | Design comparison and native test evidence |
 | [V1 delivery status](docs/v1-status.md) | Implemented work and open release gates |
 | [Release procedure](docs/releasing.md) | Signing, packaging, GitHub and website verification |
@@ -581,18 +615,23 @@ submission ID, staples the accepted ticket and verifies the extracted archive.
 It writes the app, setup HTML, notes, build information and checksums under
 `dist/vVERSION/`. It refuses to overwrite an existing artifact directory.
 
-Packaging does not push, tag, publish to GitHub or deploy the website. Follow the
+Packaging does not push, tag, publish to GitHub or deploy the website. v1.5.0
+is ad-hoc signed and not notarized, as v0.0.1 was; the packaging script has no
+mode for that build, since `--development` marks its archive DEVELOPMENT and
+`--release` requires notarization. A notarized release follows the
 [release procedure](docs/releasing.md) after the full V1 acceptance work passes.
-The tooling's synthetic tests are not evidence of a notarized public V1 build.
+The tooling's synthetic tests are not evidence of a notarized build.
 
 ## Scope and remaining work
 
-V1 still needs the unfinished cloud, shared implementation,
-shared skills, Git publication and validation work listed in the delivery
-status. Automatic account rotation to evade limits, guaranteed perpetual login
-and silent execution fallback are excluded. macOS Dictation is the chosen input
-path; provider-native voice transcription is not included. v0.0.1 remains the
-smaller local preview described in its [release notes](releases/v0.0.1.md).
+A notarized V1 release still needs the unfinished cloud, shared skills, Git
+publication and validation work listed in the delivery status. OpenCode support
+is a [design spec](docs/opencode-harness.md) only. Auto-continue moves a session
+only between your own signed-in local accounts of the same provider, says so in
+the chat, and can be turned off. Guaranteed perpetual login and silent execution
+fallback are excluded. macOS Dictation is the chosen input path;
+provider-native voice transcription is not included. Each release is described
+in [releases/](releases/).
 
 ## Source layout
 

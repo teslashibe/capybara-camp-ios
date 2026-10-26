@@ -172,7 +172,7 @@ func TestRealCodexRunsAProviderProfileThroughTheProxy(t *testing.T) {
 	connection, err := a.connect(ctx, session, append([]string{"codex", "app-server", "--stdio"}, providerLaunchFlags(*record, root, proxy.BaseURL())...), false, a.providerEnvironment(session, proxy.token))
 	requireApprovalOK(t, err)
 	defer connection.Close()
-	_, err = connection.RPC("initialize", map[string]any{"clientInfo": map[string]any{"name": "capybara_camp", "version": "0.0.1"}, "capabilities": map[string]any{"experimentalApi": true}}, 0)
+	_, err = connection.RPC("initialize", map[string]any{"clientInfo": map[string]any{"name": "capybara_camp", "version": campVersion}, "capabilities": map[string]any{"experimentalApi": true}}, 0)
 	requireApprovalOK(t, err)
 	requireApprovalOK(t, connection.Write(map[string]any{"method": "initialized", "params": map[string]any{}}))
 	list, err := connection.RPC("model/list", map[string]any{}, 0)

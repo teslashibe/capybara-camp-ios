@@ -1,6 +1,6 @@
 # Codex activity observation
 
-V1 development builds observe Codex profiles without starting or resuming their sessions. The published v0.0.1 does not include this observer.
+Camp observes Codex profiles without starting or resuming their sessions.
 
 One supervised Go helper watches the selected profiles. When a profile has a private local daemon socket, the helper reads loaded-thread metadata and subscribes to status events. Active turns appear in In progress; approval and user-input waits appear in Needs you. The observer never answers provider requests.
 

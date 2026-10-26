@@ -6,27 +6,26 @@ Never upload provider home directories, `auth.json`, `.credentials.json`, enviro
 
 ## Release contents
 
-The published v0.0.1 app contains the native executable, generated icon and
-mascot, Python session adapters and bundle metadata. Current V1 source builds
-replace those adapters with a bundled Go helper and contain no Python runtime
-files. Provider CLIs, credentials, session databases, private verification
-screenshots and local logs are not bundled. ZIP checksums accompany downloadable
-apps. An ad-hoc signature checks bundle integrity locally but does not establish
-a verified publisher or Apple notarization. V1 release signing and notarization
-remain open in [the release procedure](docs/releasing.md).
+The published v1.5.0 app contains the native executable, the bundled Go helper
+(`camp-local`), the generated icon and mascot, third-party notices and bundle
+metadata. It contains no Python runtime files. Provider CLIs, credentials,
+session databases, private verification screenshots and local logs are not
+bundled. ZIP checksums accompany downloadable apps. An ad-hoc signature checks
+bundle integrity locally but does not establish a verified publisher or Apple
+notarization. Developer ID signing and notarization remain open in
+[the release procedure](docs/releasing.md).
 
 ## Current boundaries
 
 Camp imports readable local stores. It uses each source profile's installed CLI
-login when sending. Chat preview disables tools, hooks and MCP servers. V1
-development allows explicitly reviewed project permissions for local sessions
-and implementation. It rejects concurrent sends into sessions known to be owned
+login when sending. Chat preview disables tools, hooks and MCP servers. Camp
+allows explicitly reviewed project permissions for local sessions and
+implementation. It rejects concurrent sends into sessions known to be owned
 by another provider process.
 
 Imported content is untrusted. It is displayed as text, not rendered as active HTML. A cancelled or uncertain provider action is not silently retried. Queued prompts remain paused after restart.
 
-V1 development builds support explicit session sharing and owner-only cloud
-copies. Camp device tokens are
+Camp supports explicit session sharing and owner-only cloud copies. Camp device tokens are
 bound to the configured server origin, stored in the Keychain and never sent
 through redirects. Local provider credentials stay with their CLIs, except the
 API keys of model provider profiles. Camp keeps those in the login Keychain and

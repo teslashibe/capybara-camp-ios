@@ -15,6 +15,7 @@ case "${1:-}" in
 esac
 
 VERSION="$(cat VERSION)"
+GO_LDFLAGS="$GO_LDFLAGS -X github.com/teslashibe/capybara-camp/server/internal/localcli.campVersion=$VERSION"
 OUTPUT="$ROOT/build"
 APP="${CAMP_APP_PATH:-$OUTPUT/Capybara Camp.app}"
 IDENTITY="${CAMP_SIGN_IDENTITY:--}"
