@@ -229,7 +229,7 @@ overage isn't treated as blocked. If every account is at its limit, the card
 moves to **Needs you**, says when it resumes, and its queue resumes on its own
 when the first account resets.
 
-Open **Manage sources → Accounts** to turn this off, drag the profiles into the
+Open **Manage sources → Usage limits** to turn this off, drag the profiles into the
 order Camp should try, leave a profile out, and see each account's usage and
 reset times. Model provider profiles don't take part. See
 [auto-continue](docs/auto-continue.md) for the details.

@@ -304,7 +304,7 @@ struct CampSegmentedControl<Value: Hashable>: View {
                     HStack(spacing: 4) {
                         if let icon = icons[option.value] { Image(systemName: icon).font(.system(size: 11)).accessibilityHidden(true) }
                         Text(option.title)
-                    }.font(.system(size: 12)).lineLimit(1)
+                    }.font(.system(size: 12)).lineLimit(1).padding(.horizontal, 6)
                         .frame(maxWidth: .infinity).frame(minHeight: 26)
                         .background(selection == option.value ? Color(hex: 0xCDCCC6) : .clear)
                         .clipShape(RoundedRectangle(cornerRadius: 7))

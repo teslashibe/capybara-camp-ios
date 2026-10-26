@@ -194,6 +194,7 @@ import Foundation
         precondition(AutoContinueAccountsView.identity(account(d, nil, auth: "apiKey", at: now)) == "Uses an API key · Doesn't take part")
         precondition(AutoContinueAccountsView.identity(account(d, nil, auth: "none", at: now)) == "Signed out")
         precondition(AutoContinueAccountsView.windowName(UsageWindow(kind: "session", usedPercent: 1)) == "Session" && AutoContinueAccountsView.blockText(AccountBlock(kind: "weekly", resetsAt: nil), now: Date()) == "At its limit")
+        precondition(AutoContinueAccountsView.singleProfileHint("Claude") == "Add another Claude profile to keep going at a limit")
     }
     @MainActor static func continuation() async throws {
         testCase("continue on the next account", seconds: 60)

@@ -2917,7 +2917,7 @@ struct SourcesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack { Mascot(); VStack(alignment: .leading, spacing: 4) { Text("Bring your sessions to camp").font(.title2); Text(location == "Local" ? "Local folders only · Credentials stay with each CLI" : location == "Accounts" ? "Keep long work going when an account hits its limit" : location == "Models" ? "Codex with other model providers · Keys stay in this Mac's Keychain" : location == "GitHub" ? "Your GitHub account and repository access" : location == "Defaults" ? "Where new plans run" : "Separate provider sign-ins on your Camp server").foregroundStyle(campMuted).font(.caption) } }
-            CampSegmentedControl(options: [("Local", "Local profiles"), ("Accounts", "Accounts"), ("Models", "Model providers"), ("Cloud", "Cloud accounts"), ("GitHub", "GitHub"), ("Defaults", "Defaults")], selection: $store.sourceTab).accessibilityLabel("Source location")
+            CampSegmentedControl(options: [("Local", "Local profiles"), ("Accounts", "Usage limits"), ("Models", "Model providers"), ("Cloud", "Cloud accounts"), ("GitHub", "GitHub"), ("Defaults", "Defaults")], selection: $store.sourceTab).accessibilityLabel("Source location")
             ScrollView {
                 if location == "Local" {
                     VStack(alignment: .leading, spacing: 14) {

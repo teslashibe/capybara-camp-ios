@@ -1,12 +1,13 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Manage sources → Accounts: the auto-continue switch and one ordered list of
+// Manage sources → Usage limits: the auto-continue switch and one ordered list of
 // local subscription profiles per provider, with each account and its usage.
 struct AutoContinueAccountsView: View {
     @ObservedObject var store: CampStore
     @ObservedObject var accounts: AutoContinue
-    @State private var dragged: String?
+    // The row a dragged profile would land in, marked by a line at its top.
+    @State private var dropTarget: String?
     init(store: CampStore) { self.store = store; self.accounts = store.autoContinue }
     static let dragPrefix = "capybara-camp-account:"
 
@@ -14,8 +15,11 @@ struct AutoContinueAccountsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Toggle("Keep going on another account when one hits its limit", isOn: Binding(get: { accounts.enabled }, set: { accounts.setEnabled($0) }))
                 .toggleStyle(.switch).font(.system(size: 13, weight: .medium))
-            Text("Camp moves the session to the next account in the list and continues the work there. Model provider profiles don't take part")
+            Text("Camp moves the session to the next account in the list and keeps working there · Model provider profiles don't take part")
                 .font(.system(size: 12)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
+            if !accounts.enabled {
+                Label("Auto-continue is off · Sessions stop at a limit as before", systemImage: "pause.circle").font(.system(size: 12)).foregroundStyle(campWarning)
+            }
             ForEach(["Codex", "Claude"], id: \.self) { provider in
                 let rows = accounts.ordered(provider, store.sources)
                 if !rows.isEmpty {
@@ -24,7 +28,8 @@ struct AutoContinueAccountsView: View {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, source in
                             row(source, index: index, rows: rows)
                         }
-                    }.opacity(accounts.enabled ? 1 : 0.6)
+                        if rows.count == 1 { Text(Self.singleProfileHint(provider)).font(.system(size: 11)).foregroundStyle(campMuted) }
+                    }
                 }
             }
             if store.sources.allSatisfy({ $0.backend != nil }) {
@@ -50,19 +55,20 @@ struct AutoContinueAccountsView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(source.label).font(.system(size: 13, weight: .medium))
                 Text(Self.identity(usage)).font(.system(size: 11)).foregroundStyle(campMuted).textSelection(.enabled)
+                if !accounts.included(source.id) { Text("Left out of auto-continue").font(.system(size: 11)).foregroundStyle(campMuted) }
                 if let first = sameAccount(source, rows: rows) {
-                    Label("Same account as \(first.label) · Skipped when that account is at its limit", systemImage: "link").font(.system(size: 11)).foregroundStyle(campMuted)
+                    Label("Same account as \(first.label) · Shares its limits", systemImage: "link").font(.system(size: 11)).foregroundStyle(campMuted)
                 }
                 if let block = accounts.block(source.id, sources: store.sources) {
                     CampErrorText(Self.blockText(block, now: accounts.clock()), size: 11)
                 }
                 ForEach(Array(meters(source).enumerated()), id: \.offset) { _, window in meter(window) }
-                if usage?.usageSource == "transcript" { Text("From the last limit in its history").font(.system(size: 10)).foregroundStyle(campMuted) }
+                if usage?.usageSource == "transcript" { Text("Live usage unavailable · Using the last limit Claude recorded").font(.system(size: 11)).foregroundStyle(campMuted) }
                 if let error = usage?.error { CampErrorText(error, size: 11) }
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 6) {
-                Toggle("Use for auto-continue", isOn: Binding(get: { accounts.included(source.id) }, set: { accounts.setIncluded(source.id, $0) }))
+                Toggle("Use for auto-continue", isOn: Binding(get: { accounts.participates(source) }, set: { accounts.setIncluded(source.id, $0) }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden().disabled(!takesPart)
                     .help(takesPart ? "Use \(source.label) for auto-continue" : "Only signed-in subscription accounts take part")
                     .accessibilityLabel("Use \(source.label) for auto-continue")
@@ -75,12 +81,12 @@ struct AutoContinueAccountsView: View {
             }
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(dragged == source.id ? 0.4 : 0.75)).clipShape(RoundedRectangle(cornerRadius: 10))
-        .onDrag {
-            dragged = source.id
-            return NSItemProvider(object: (Self.dragPrefix + source.id) as NSString)
+        .background(.white.opacity(0.75)).clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(alignment: .top) {
+            if dropTarget == source.id { Rectangle().fill(campGreen).frame(height: 2).padding(.horizontal, 6).allowsHitTesting(false) }
         }
-        .onDrop(of: [.plainText], delegate: AccountRowDrop(accounts: accounts, store: store, target: source, index: index, dragged: $dragged))
+        .onDrag { NSItemProvider(object: (Self.dragPrefix + source.id) as NSString) }
+        .onDrop(of: [.plainText], delegate: AccountRowDrop(accounts: accounts, store: store, target: source, index: index, dropTarget: $dropTarget))
     }
 
     // Profiles after the first one on an account say which one they share it with.
@@ -95,18 +101,21 @@ struct AutoContinueAccountsView: View {
         if let live = accounts.meters[source.id], live.at >= (checked?.checkedAt ?? 0) { return live.meter.windows }
         return checked?.windows ?? []
     }
+    // One element for VoiceOver: the window, how much is used and when it resets.
     private func meter(_ window: UsageWindow) -> some View {
         let used = Int(window.usedPercent.rounded())
+        let reset = window.resetsAt.map { "Resets \(AutoContinue.resetText($0, now: accounts.clock()))" }
         return VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text("\(Self.windowName(window)) · \(used)% used")
                 Spacer()
-                if let reset = window.resetsAt { Text("Resets \(AutoContinue.resetText(reset, now: accounts.clock()))") }
+                if let reset { Text(reset) }
             }.font(.system(size: 10)).foregroundStyle(campMuted)
             ProgressView(value: min(max(window.usedPercent, 0), 100), total: 100).progressViewStyle(.linear)
                 .tint(window.usedPercent >= 100 ? campWarning : campGreen).controlSize(.mini)
-                .accessibilityLabel(Self.windowName(window)).accessibilityValue("\(used)% used")
         }.frame(maxWidth: 320)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(([Self.windowName(window), "\(used)% used", reset].compactMap { $0 }).joined(separator: ", "))
     }
 
     static func windowName(_ window: UsageWindow) -> String {
@@ -127,21 +136,25 @@ struct AutoContinueAccountsView: View {
         guard let reset = block.resetsAt else { return "At its limit" }
         return "At its limit until \(AutoContinue.resetText(reset, now: now))"
     }
+    static func singleProfileHint(_ provider: String) -> String { "Add another \(provider) profile to keep going at a limit" }
 }
 
 private extension String { var nonEmpty: String? { isEmpty ? nil : self } }
 
-// Dropping a profile on another row puts it in that row's place.
+// Dropping a profile on another row puts it in that row's place. The row
+// marks itself while a drag is over it; leaving or cancelling clears that.
 struct AccountRowDrop: DropDelegate {
     let accounts: AutoContinue
     let store: CampStore
     let target: CampSource
     let index: Int
-    @Binding var dragged: String?
+    @Binding var dropTarget: String?
     func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.plainText]) }
+    func dropEntered(info: DropInfo) { dropTarget = target.id }
+    func dropExited(info: DropInfo) { if dropTarget == target.id { dropTarget = nil } }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
-        dragged = nil
+        dropTarget = nil
         guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
         _ = provider.loadObject(ofClass: NSString.self) { [accounts, store, target, index] value, _ in
             guard let payload = value as? String, payload.hasPrefix(AutoContinueAccountsView.dragPrefix) else { return }

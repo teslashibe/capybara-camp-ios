@@ -12,16 +12,21 @@ and the app (`Sources/`). Research, lab scripts and captured frames are in
 
 ## Setting
 
-Manage sources has an Accounts tab with one ordered list per provider (Codex,
-Claude). Each row is a local profile with its signed-in account (email and
+Manage sources has a Usage limits tab with one ordered list per provider
+(Codex, Claude). Each row is a local profile with its signed-in account (email and
 plan), its current usage and when it resets. The switch at the top reads
 "Keep going on another account when one hits its limit". Rows can be dragged
 to set the order, and a profile can be left out of auto-continue.
 
-The rows also have Move up and Move down buttons for the keyboard. A profile
-on the same account as one higher in the list says so ("Same account as
-.codex"), a blocked profile shows until when, and a signed-out or API-key
-profile can't be switched on. Meters show the newer of the last account check
+The rows also have Move up and Move down buttons for the keyboard, and a line
+marks where a dragged row will land. A profile on the same account as one
+higher in the list says so ("Same account as .codex · Shares its limits"), a
+blocked profile shows until when, a left-out profile says "Left out of
+auto-continue", and a signed-out or API-key profile shows its switch off and
+can't be switched on. While the switch at the top is off the tab says
+"Auto-continue is off · Sessions stop at a limit as before", and a provider with
+a single profile suggests adding another. Each meter is one VoiceOver element
+with its reset time. Meters show the newer of the last account check
 and the last live meter from one of Camp's turns. Check again reads every
 profile now. The order, the profiles left out, the limits Camp saw and the
 sessions waiting for a reset are kept in `<support>/auto-continue.json`.
@@ -88,7 +93,7 @@ A profile counts as blocked while a limit it reported has a reset time in the
 future. Profiles on the same account as the limited one are skipped.
 
 The app reads `profile-usage` once a provider has two or more local profiles,
-when the Accounts tab opens or Check again is pressed, and before a move when
+when the Usage limits tab opens or Check again is pressed, and before a move when
 the last read is more than ten minutes old. Live `usage` meters and `limit`
 events from Camp's own turns update the same record. For each profile the
 newest of these decides: a check or meter the helper marked `blocked`, or a
@@ -169,7 +174,7 @@ neither does a `quota` limit, which only a Codex API key reports. Plans and
 their implementations,
 model provider profiles, sessions shared with a Camp and teammates' requests
 keep the old behaviour, and so does every session while the switch is off. A
-profile left out in the Accounts tab is never chosen, and its own sessions stop
+profile left out in the Usage limits tab is never chosen, and its own sessions stop
 at a limit as before.
 
 The next profile is the first one in the list of the same provider that is not
