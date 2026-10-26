@@ -205,6 +205,7 @@ actor WorkerFixture: CampPublishingTransport {
                 await implAPI.events().contains { String(decoding: $0, as: UTF8.self).contains("\"type\":\"approval\"") }
             }
             check(await implAPI.liveText().contains("Latest synthetic streaming marker"))
+            check(!(await implAPI.events()).contains { String(decoding: $0, as: UTF8.self).contains("\"windows\"") }, "An account usage meter reached the shared stream")
             let journal = try await implCache.attempts(scope).first!
             check(journal.request.providerSessionId != nil && journal.request.providerSessionId != source.sessionID && journal.pendingStream == nil)
             check(implStarts == 1, "Lost stream response relaunched the provider")

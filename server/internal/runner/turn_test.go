@@ -109,6 +109,8 @@ func runTurnFixture(provider, mode, record string) {
 				if mode == "stall" || mode == "steer" {
 					continue
 				}
+				// A ChatGPT account reports its usage meter after each response.
+				out(map[string]any{"method": "account/rateLimits/updated", "params": map[string]any{"rateLimits": map[string]any{"limitId": "codex", "primary": map[string]any{"usedPercent": 12, "windowDurationMins": 300, "resetsAt": 1792983187}}}})
 				out(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": thread, "turn": map[string]any{"id": "active", "status": "completed"}}})
 				continue
 			case "turn/steer":
@@ -177,6 +179,7 @@ func runTurnFixture(provider, mode, record string) {
 		}
 	}
 	if mode != "stall" {
+		out(map[string]any{"type": "rate_limit_event", "session_id": session, "rate_limit_info": map[string]any{"status": "allowed", "rateLimitType": "five_hour", "utilization": 0.12, "resetsAt": 1792983187}})
 		out(map[string]any{"type": "result", "session_id": session, "is_error": false, "result": "Cloud reply"})
 	}
 	for {
@@ -563,6 +566,22 @@ func TestRunnerCancellationStopsProviderAndRetainsWorkspace(t *testing.T) {
 	}
 	if _, err = os.Stat(f.worker.checkout.workdir(w)); err != nil {
 		t.Fatal("used workspace was removed", err)
+	}
+}
+
+func TestRunnerKeepsAccountLimitEventsLocal(t *testing.T) {
+	for _, event := range []map[string]any{
+		{"type": "limit", "provider": "Codex", "kind": "session", "resetsAt": 1792983187, "message": "You’ve hit your usage limit.", "source": "error"},
+		{"type": "usage", "provider": "Claude", "windows": []any{map[string]any{"kind": "session", "usedPercent": 12}}, "blocked": false, "warning": false},
+	} {
+		if !localOnlyEvent(event) {
+			t.Fatal("A local account event would reach the turn stream", event)
+		}
+	}
+	for _, event := range []map[string]any{{"type": "usage", "inputTokens": 12, "outputTokens": 4}, {"type": "error", "message": "failed"}, {"type": "done"}} {
+		if localOnlyEvent(event) {
+			t.Fatal("A turn event was dropped", event)
+		}
 	}
 }
 

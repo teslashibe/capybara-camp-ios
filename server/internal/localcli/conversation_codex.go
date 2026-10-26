@@ -136,7 +136,9 @@ func codexTurn(connection turnConnection, request conversationRequest, controls 
 			return err
 		}
 	}
-	turnParams := map[string]any{"threadId": session.SessionID, "input": []any{map[string]any{"type": "text", "text": request.Prompt}}}
+	// Codex records clientUserMessageId with the user message, so after a move
+	// Camp can tell whether this attempt reached the transcript.
+	turnParams := map[string]any{"threadId": session.SessionID, "clientUserMessageId": request.AttemptID, "input": []any{map[string]any{"type": "text", "text": request.Prompt}}}
 	reported := runtimeSettings{Model: observedModel(response["model"]), Effort: observedEffort(response["reasoningEffort"]), Speed: observedSpeed(response["serviceTier"])}
 	if !implementation {
 		turnParams["approvalPolicy"] = "on-request"
@@ -182,6 +184,7 @@ func codexTurn(connection turnConnection, request conversationRequest, controls 
 		return err
 	}
 	texts, order, total := map[string]string{}, []string{}, 0
+	limits := &codexLimits{}
 	for {
 		select {
 		case control := <-controls:
@@ -282,6 +285,21 @@ func codexTurn(connection turnConnection, request conversationRequest, controls 
 				return err
 			}
 		}
+		// Rate-limit snapshots are account-wide and carry no thread id.
+		if method == "account/rateLimits/updated" {
+			if event := limits.update(params); event != nil {
+				if err := emit(event); err != nil {
+					return err
+				}
+			}
+		}
+		if method == "error" && params["willRetry"] == false {
+			if event := limits.failure(object(params["error"]), "error", time.Now()); event != nil {
+				if err := emit(event); err != nil {
+					return err
+				}
+			}
+		}
 		id, text, update := "", "", false
 		if method == "item/agentMessage/delta" {
 			id = str(params["itemId"])
@@ -315,6 +333,11 @@ func codexTurn(connection turnConnection, request conversationRequest, controls 
 				message := str(object(turn["error"])["message"])
 				if message == "" {
 					message = "Codex did not complete the turn"
+				}
+				if event := limits.failure(object(turn["error"]), "result", time.Now()); event != nil {
+					if err := emit(event); err != nil {
+						return err
+					}
 				}
 				return emit(map[string]any{"type": "error", "message": message})
 			}

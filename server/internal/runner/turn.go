@@ -458,6 +458,9 @@ func (w *Worker) executeTurn(parent context.Context, r *turnRecord, request camp
 		mu.Lock()
 		defer mu.Unlock()
 		kind, _ := event["type"].(string)
+		if localOnlyEvent(event) {
+			return nil
+		}
 		if kind == "done" {
 			outcome = "completed"
 		}
@@ -580,6 +583,13 @@ func (w *Worker) executeTurn(parent context.Context, r *turnRecord, request camp
 			}
 		}
 	}
+}
+
+// Account limits and rate-limit meters drive local auto-continue only. Cloud
+// runners keep their own account rules, and the turn stream carries the turn.
+func localOnlyEvent(event map[string]any) bool {
+	kind, _ := event["type"].(string)
+	return kind == "limit" || kind == "usage" && event["windows"] != nil
 }
 
 func (c *checkout) eraseRuntime() error {
