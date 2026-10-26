@@ -119,6 +119,7 @@ import Foundation
         precondition(sent[0]["providerKey"] as? String == "test-key-not-real" && sent[0]["providerKeyAccount"] as? String == "venice@" + home.path && sent[0]["teammateRequest"] == nil)
         precondition((sent[0]["session"] as? [String: Any])?["backend"] as? [String: String] == ["preset": "venice", "providerID": "venice", "name": "Venice AI", "keyAccount": "venice@" + home.path])
         precondition(sent[1]["providerKey"] == nil && sent[1]["providerKeyAccount"] == nil && sent[1]["teammateRequest"] == nil, "An ordinary profile never receives a provider key")
+        precondition(sent[1]["speed"] as? String == "" && sent[1]["effort"] as? String == "", "An untouched reply overrode the session's speed or effort")
         precondition(sent[2]["teammateRequest"] as? Bool == true && sent[2]["providerKey"] == nil)
         for name in ["models.json", "model-tuning.json", "queued-prompts.json", "session-index.json"] {
             let saved = (try? String(contentsOf: root.appendingPathComponent("state/" + name), encoding: .utf8)) ?? ""

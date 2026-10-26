@@ -182,6 +182,10 @@ type codexStore struct {
 	sessions map[string]Session
 	compares uint64
 	queries  int
+	// Rollout tiers are read for the newest codexTierRows threads at load and
+	// for changed rows at least as new as the oldest of them.
+	tiers     *tierCache
+	tierFloor float64
 }
 
 type codexStamp struct {
@@ -237,7 +241,7 @@ func (c *codexStore) load(ctx context.Context, source Source) error {
 	if err != nil {
 		return err
 	}
-	stamps, sessions := map[string]codexStamp{}, map[string]Session{}
+	stamps, sessions, floor := map[string]codexStamp{}, map[string]Session{}, 0.0
 	err = c.rows(ctx, query, "SELECT "+strings.Join(query.exprs, ",")+" FROM threads ORDER BY updated_at DESC", nil, func(d map[string]any) {
 		id := str(d["id"])
 		if _, seen := stamps[id]; seen {
@@ -245,13 +249,19 @@ func (c *codexStore) load(ctx context.Context, source Source) error {
 		}
 		stamps[id] = codexStamp{number(d[query.stamp]), boolean(d["archived"]), c.compares}
 		if s, ok := codexRowSession(source, d); ok {
+			if len(sessions) < codexTierRows {
+				s.Speed = c.tiers.read(ctx, s.Path)
+				if len(sessions) == codexTierRows-1 {
+					floor = number(d[query.stamp])
+				}
+			}
 			sessions[id] = s
 		}
 	})
 	if err != nil {
 		return err
 	}
-	c.query, c.version, c.stamps, c.sessions = query, version, stamps, sessions
+	c.query, c.version, c.stamps, c.sessions, c.tierFloor = query, version, stamps, sessions, floor
 	return nil
 }
 
@@ -366,6 +376,9 @@ func (c *codexStore) check(ctx context.Context, source Source, force bool) (map[
 			c.stamps[id] = codexStamp{number(d[c.query.stamp]), boolean(d["archived"]), c.compares}
 			_, shown := c.sessions[id]
 			if s, ok := codexRowSession(source, d); ok {
+				if number(d[c.query.stamp]) >= c.tierFloor {
+					s.Speed = c.tiers.read(ctx, s.Path)
+				}
 				c.sessions[id] = s
 				touched[id] = true
 			} else if shown {
@@ -401,8 +414,10 @@ type desktopTitles struct {
 }
 
 type desktopTitle struct {
-	id, title, model, order string
-	at                      float64
+	id, title, order string
+	at               float64
+	// The local_*.json record, for its model, effort and ultracode settings.
+	meta map[string]any
 }
 
 func desktopTitlesDir(home string) string {
@@ -428,6 +443,15 @@ func (d *desktopTitles) best(id string) (desktopTitle, bool) {
 		}
 	}
 	return winner, found
+}
+
+// has reports a session with Claude desktop settings; nil has none.
+func (d *desktopTitles) has(id string) bool {
+	if d == nil {
+		return false
+	}
+	_, ok := d.best(id)
+	return ok
 }
 
 func (d *desktopTitles) drop(path string) string {
@@ -462,7 +486,7 @@ func (d *desktopTitles) update(path string) []string {
 	if id == "" {
 		return ids
 	}
-	d.byPath[path] = desktopTitle{id: id, title: str(raw["title"]), model: str(raw["model"]), at: number(raw["lastActivityAt"]), order: strings.Join(parts, "\x00")}
+	d.byPath[path] = desktopTitle{id: id, title: str(raw["title"]), at: number(raw["lastActivityAt"]), order: strings.Join(parts, "\x00"), meta: raw}
 	if d.byID[id] == nil {
 		d.byID[id] = map[string]struct{}{}
 	}
@@ -525,19 +549,21 @@ func (s *feedSource) settled() bool {
 		s.source.Provider == "Codex" && (s.codex != nil) == s.wantsDatabase() && (s.codex != nil || s.files != nil))
 }
 
-// read re-reads the whole profile.
-func (s *feedSource) read(ctx context.Context, cache *claudeCache) error {
+// read re-reads the whole profile. titles are the Claude desktop records in
+// the profile's home.
+func (s *feedSource) read(ctx context.Context, cache *scanCache, titles *desktopTitles) error {
 	var err error
 	switch {
 	case s.source.Provider == "Claude":
 		var files *fileSessions
-		if files, err = claudeFiles(ctx, s.source, cache); err == nil {
+		if files, err = claudeFiles(ctx, s.source, cache, titles.has); err == nil {
 			s.files = files
 		}
 	case s.wantsDatabase():
 		if s.codex == nil {
 			s.codex = &codexStore{path: filepath.Join(s.source.Root, "state_5.sqlite"), stamps: map[string]codexStamp{}, sessions: map[string]Session{}}
 		}
+		s.codex.tiers = &cache.tiers
 		if err = s.codex.load(ctx, s.source); err == nil {
 			s.files = nil
 		}
@@ -587,14 +613,11 @@ func (s *feedSource) session(id string, titles *desktopTitles) (Session, bool) {
 	}
 	value, ok := s.files.best(id)
 	if ok && titles != nil {
-		if meta, found := titles.best(id); found {
-			if meta.title != "" {
-				value.Title = titleFor(meta.title)
-			}
-			if value.Model == "" {
-				value.Model = meta.model
-			}
+		meta, found := titles.best(id)
+		if found && meta.title != "" {
+			value.Title = titleFor(meta.title)
 		}
+		claudeDesktopSettings(&value, meta.meta)
 	}
 	return value, ok
 }
@@ -617,7 +640,7 @@ type sessionFeed struct {
 	byID         map[string]*feedSource
 	saved        []string
 	homes        []string
-	cache        *claudeCache
+	cache        *scanCache
 	cacheSavedAt time.Time
 	titles       map[string]*desktopTitles
 	sent         map[string]Session
@@ -627,12 +650,8 @@ type sessionFeed struct {
 }
 
 func (a *App) loadFeed(ctx context.Context) (*sessionFeed, error) {
-	f := &sessionFeed{app: a, byID: map[string]*feedSource{}, cache: &claudeCache{entries: map[string]cacheEntry{}},
+	f := &sessionFeed{app: a, byID: map[string]*feedSource{}, cache: loadScanCache(filepath.Join(a.Config.Support, "import-cache.json")),
 		titles: map[string]*desktopTitles{}, sent: map[string]Session{}}
-	_ = readJSON(filepath.Join(a.Config.Support, "import-cache.json"), &f.cache.entries)
-	if f.cache.entries == nil {
-		f.cache.entries = map[string]cacheEntry{}
-	}
 	sources, saved, err := a.sources()
 	if err != nil {
 		return nil, err
@@ -646,7 +665,7 @@ func (a *App) loadFeed(ctx context.Context) (*sessionFeed, error) {
 			f.close()
 			return nil, err
 		}
-		_ = feed.read(ctx, f.cache)
+		_ = feed.read(ctx, f.cache, f.titlesFor(feed))
 		if err := ctx.Err(); err != nil {
 			f.close()
 			return nil, err
@@ -662,11 +681,11 @@ func (f *sessionFeed) close() {
 }
 
 func (f *sessionFeed) saveCache() error {
-	if !f.cache.changed {
+	if !f.cache.changed && !f.cache.tiers.changed {
 		return nil
 	}
-	f.cache.changed, f.cacheSavedAt = false, time.Now()
-	return saveJSON(filepath.Join(f.app.Config.Support, "import-cache.json"), f.cache.entries)
+	f.cache.changed, f.cache.tiers.changed, f.cacheSavedAt = false, false, time.Now()
+	return saveJSON(filepath.Join(f.app.Config.Support, "import-cache.json"), importCache{Version: importCacheVersion, Claude: f.cache.claude, Codex: f.cache.tiers.seen})
 }
 
 func (f *sessionFeed) titlesFor(source *feedSource) *desktopTitles {
@@ -737,7 +756,7 @@ func touch(touched map[string]feedRef, source *feedSource, ids ...string) {
 // reread reads a whole profile again and touches every card before and after.
 func (f *sessionFeed) reread(ctx context.Context, source *feedSource, touched map[string]feedRef) {
 	touch(touched, source, source.ids()...)
-	_ = source.read(ctx, f.cache)
+	_ = source.read(ctx, f.cache, f.titlesFor(source))
 	touch(touched, source, source.ids()...)
 }
 
@@ -847,14 +866,14 @@ func (f *sessionFeed) claudeFile(ctx context.Context, source *feedSource, path s
 	if !ok {
 		return
 	}
-	s, found, err := claudeSession(ctx, source.source, path, claudeIndex(filepath.Dir(path)), f.cache)
+	s, found, err := claudeSession(ctx, source.source, path, claudeIndex(filepath.Dir(path)), f.cache, f.titlesFor(source).has)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		source.err = err
 		return
 	}
 	if !found {
-		if _, cached := f.cache.entries[path]; cached && errors.Is(err, os.ErrNotExist) {
-			delete(f.cache.entries, path)
+		if _, cached := f.cache.claude[path]; cached && errors.Is(err, os.ErrNotExist) {
+			delete(f.cache.claude, path)
 			f.cache.changed = true
 		}
 		id, _ := source.files.drop(path)

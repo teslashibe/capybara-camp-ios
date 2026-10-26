@@ -32,18 +32,25 @@ type codexObserver struct {
 	indexes  map[string]*rolloutIndex
 	metadata map[string]observedMetadata
 	children map[string]observedChildren
+	tiers    map[string]tierEntry
 }
 
 func newCodexObserver(sources []Source) *codexObserver {
-	return &codexObserver{sources: sources, indexes: map[string]*rolloutIndex{}, metadata: map[string]observedMetadata{}, children: map[string]observedChildren{}}
+	return &codexObserver{sources: sources, indexes: map[string]*rolloutIndex{}, metadata: map[string]observedMetadata{}, children: map[string]observedChildren{}, tiers: map[string]tierEntry{}}
 }
 
-func (o *codexObserver) resolve(ctx context.Context, source Source, id, path string, row map[string]any) (Session, any) {
+// A session with a rollout writer gets its tier from the forward read, so only
+// daemon rows read the rollout's tier here.
+func (o *codexObserver) resolve(ctx context.Context, source Source, id, path string, row map[string]any, tier bool) (Session, any) {
 	key := source.ID + ":" + id
 	cached, ok := o.metadata[key]
 	if !ok || time.Since(cached.at) > 2*time.Second {
+		tiers := tierCache{}
+		if tier {
+			tiers = tierCache{saved: o.tiers, seen: o.tiers}
+		}
 		cached.at = time.Now()
-		cached.session, cached.kind = codexSession(ctx, source, id, path, row)
+		cached.session, cached.kind = codexSession(ctx, source, id, path, row, tiers)
 		o.metadata[key] = cached
 	}
 	return cached.session, cached.kind
@@ -60,7 +67,7 @@ func (o *codexObserver) snapshot(ctx context.Context, writers []rolloutWriter, d
 	}
 	byID := map[string]LiveState{}
 	sessions := map[string]Session{}
-	paths := map[string]bool{}
+	paths, tierPaths := map[string]bool{}, map[string]bool{}
 	budget := int64(32 << 20)
 	for _, writer := range writers {
 		source, ok := sources[writer.SourceID]
@@ -82,8 +89,18 @@ func (o *codexObserver) snapshot(ctx context.Context, writers []rolloutWriter, d
 		if err != nil || index.sessionID == "" || len(index.sessionID) > 200 {
 			continue
 		}
-		s, kind := o.resolve(ctx, source, index.sessionID, writer.Path, nil)
-		index.settings.current.apply(&s)
+		s, kind := o.resolve(ctx, source, index.sessionID, writer.Path, nil, false)
+		// A running turn shows what it runs with. Between turns the threads
+		// columns hold the next turn's model and effort, and the newest
+		// settings event its tier.
+		if state == "running" {
+			index.settings.current.apply(&s)
+		} else {
+			runtimeSettings{Speed: index.settings.thread.Speed}.apply(&s)
+			if s.Model == "" && s.Effort == "" {
+				index.settings.thread.apply(&s)
+			}
+		}
 		if !codexChild(kind) {
 			sessions[s.ID] = s
 		}
@@ -111,7 +128,8 @@ func (o *codexObserver) snapshot(ctx context.Context, writers []rolloutWriter, d
 			if state == "" {
 				continue
 			}
-			s, kind := o.resolve(ctx, source, id, "", row)
+			s, kind := o.resolve(ctx, source, id, "", row, true)
+			tierPaths[s.Path] = true
 			if writer, ok := byID[s.ID]; ok {
 				s.Model, s.Effort, s.Speed = writer.Model, writer.Effort, writer.Speed
 			}
@@ -151,6 +169,11 @@ func (o *codexObserver) snapshot(ctx context.Context, writers []rolloutWriter, d
 	for id := range o.children {
 		if _, ok := byID[id]; !ok {
 			delete(o.children, id)
+		}
+	}
+	for path := range o.tiers {
+		if !tierPaths[path] {
+			delete(o.tiers, path)
 		}
 	}
 	for _, s := range sessions {

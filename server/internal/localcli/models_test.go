@@ -73,6 +73,11 @@ func TestClaudeVersionsEffortAndSpeedStayConsistent(t *testing.T) {
 			t.Fatal(command)
 		}
 	}
+	// A reply that keeps the session's settings sends no effort or Fast override.
+	command, err := runtimeCommand(s, "", "", "")
+	if err != nil || slices.Contains(command, "--settings") || slices.Contains(command, "--effort") || slices.Contains(command, "--model") {
+		t.Fatal(command, err)
+	}
 }
 
 func TestRuntimeEnvironmentSeparatesProfilesAndAmbientCredentials(t *testing.T) {

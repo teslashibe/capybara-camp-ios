@@ -211,7 +211,7 @@ struct SharedPlanningResultView: View {
             else {
                 let planner = result.version.planners.first { $0.slot == step.slot }
                 MessageView(message: Message(id: String(step.id), role: "assistant", text: step.output),
-                    metadata: planner.map { "\($0.provider) · \($0.model) · \(ModelMenu.effortName($0.effort)) effort · \(ModelMenu.speedName($0.speed))" }, fontSize: 12)
+                    metadata: planner.map { ModelSettingsMenu.settingsLine([$0.provider, $0.model], effort: $0.effort, speed: $0.speed) }, fontSize: 12)
             }
             if let saved = result.version.imported?.steps.first(where: { $0.ordinal == step.ordinal }) {
                 if saved.state == "unknown", !step.output.isEmpty {
@@ -242,7 +242,7 @@ private struct SharedPlanningLiveStep: View {
             } else {
                 ForEach(live.messages) { message in
                     MessageView(message: message,
-                        metadata: "\(planner.provider) · \(live.head?.model ?? planner.model) · \(ModelMenu.effortName(live.head?.effort ?? planner.effort)) effort · \(ModelMenu.speedName(live.head?.speed ?? planner.speed))", fontSize: 12)
+                        metadata: ModelSettingsMenu.settingsLine([planner.provider, live.head?.model ?? planner.model], effort: live.head?.effort ?? planner.effort, speed: live.head?.speed ?? planner.speed), fontSize: 12)
                 }
             }
             if !live.notice.isEmpty { Text(live.notice).font(.caption).foregroundStyle(campMuted) }

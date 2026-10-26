@@ -97,7 +97,7 @@ func recordsContent(ctx context.Context, s Session, strict bool, visit func(Mess
 		}
 		var settings settingsReader
 		return readLines(ctx, s.Path, strict, func(n int, d map[string]any) error {
-			settings.consume("Codex", d)
+			settings.consume(d)
 			p := object(d["payload"])
 			role := str(p["role"])
 			if str(d["type"]) != "response_item" || str(p["type"]) != "message" || (role != "user" && role != "assistant") {

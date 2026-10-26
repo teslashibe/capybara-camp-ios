@@ -153,10 +153,8 @@ func (s *Store) preparePlanningSources(ctx context.Context, tx pgx.Tx, a auth.Ac
 	}
 	v := PlanningVersion{Mode: input.Mode, State: "draft", Brief: input.Brief, Sources: []SourceRef{}, BudgetPolicy: input.BudgetPolicy, CallLimit: calls, InputTarget: 40000, OutputTarget: 8000, MergeSlot: input.MergeSlot, Planners: []Planner{}, Steps: []PlanningStep{}}
 	for slot, p := range input.Planners {
-		if p.Speed == "" {
-			p.Speed = "standard"
-		}
-		if len(p.Model) > 200 || !oneOf(p.Effort, "", "low", "medium", "high", "xhigh", "max", "ultra") || !oneOf(p.Speed, "standard", "fast", "ultrafast") {
+		// An empty effort or speed uses the provider profile's default.
+		if len(p.Model) > 200 || !oneOf(p.Effort, "", "low", "medium", "high", "xhigh", "max", "ultra") || !oneOf(p.Speed, "", "standard", "fast", "ultrafast") {
 			return v, ErrInput
 		}
 		session, err := s.readSession(ctx, tx, a, campID, p.SessionID)

@@ -62,6 +62,7 @@ type Session struct {
 	Model       string         `json:"model"`
 	Effort      string         `json:"effort,omitempty"`
 	Speed       string         `json:"speed,omitempty"`
+	Ultracode   bool           `json:"ultracode,omitempty"`
 	IsSubagent  bool           `json:"isSubagent,omitempty"`
 	Backend     *SourceBackend `json:"backend,omitempty"`
 }

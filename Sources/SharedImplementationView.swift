@@ -67,7 +67,7 @@ struct SharedImplementationView: View {
                         LazyVStack(alignment: .leading, spacing: 18) {
                             MessageView(message: Message(id: request.id, role: "user", text: request.prompt, author: cloud.actorLabel(request.requesterUserId)), provider: run.provider)
                             if let credit = cloud.requestCredit(request) { Text(credit).font(.caption).foregroundStyle(campMuted) }
-                            ForEach(live.messages) { MessageView(message: $0, metadata: "\(live.head?.model ?? request.model) · \(ModelMenu.effortName(live.head?.effort ?? request.effort)) · \(ModelMenu.speedName(live.head?.speed ?? request.speed))", provider: run.provider) }
+                            ForEach(live.messages) { MessageView(message: $0, metadata: ModelSettingsMenu.settingsLine([live.head?.model ?? request.model], effort: live.head?.effort ?? request.effort, speed: live.head?.speed ?? request.speed), provider: run.provider) }
                             if !live.notice.isEmpty { Text(live.notice).font(.caption).foregroundStyle(campMuted) }
                             Color.clear.frame(height: 1).id("shared-implementation-bottom")
                         }
@@ -82,9 +82,9 @@ struct SharedImplementationView: View {
                 SharedImplementationComposer(store: store, history: history, live: live, model: $model, tuning: $tuning).id(history.selected?.id)
             }
             if !history.error.isEmpty { Text(history.error).font(.caption).foregroundStyle(campMuted) }
-        }.onAppear { model = history.selected?.model ?? ""; tuning = ModelTuning(effort: history.selected?.effort ?? "", speed: history.selected?.speed ?? "standard"); openOnlyRun(); watch() }
+        }.onAppear { model = history.selected?.model ?? ""; tuning = ModelTuning(effort: history.selected?.effort ?? "", speed: history.selected?.speed ?? ""); openOnlyRun(); watch() }
             .onDisappear { live.stop() }
-            .onChange(of: history.selected?.id) { _, _ in model = history.selected?.model ?? ""; tuning = ModelTuning(effort: history.selected?.effort ?? "", speed: history.selected?.speed ?? "standard"); tuningByModel = [:] }
+            .onChange(of: history.selected?.id) { _, _ in model = history.selected?.model ?? ""; tuning = ModelTuning(effort: history.selected?.effort ?? "", speed: history.selected?.speed ?? ""); tuningByModel = [:] }
             .onChange(of: history.selectedRequestID) { _, _ in live.stop(); watch() }
             .onChange(of: history.loading) { _, loading in if !loading { openOnlyRun() } }
             .onChange(of: cloud.planningStreamRevision) { _, _ in if let id = live.sessionID { live.invalidate(id) } }
@@ -106,7 +106,7 @@ struct SharedImplementationView: View {
             let models = store.sessions.first(where: { $0.id == "camp:" + run.sessionId }).map(store.availableModels) ?? []
             ModelSettingsMenu(provider: run.provider, title: "Next reply model", sessionModel: request.model,
                 modelLabel: model, models: models, caps: models.first { $0.id == model } ?? ModelOption(id: model, label: model),
-                choice: tuning, locked: !history.canContinue, expanded: true,
+                choice: tuning, locked: !history.canContinue, sessionSettings: store.sessions.first(where: { $0.id == "camp:" + run.sessionId }).flatMap(store.sessionSettings) ?? ReportedModelSettings(), expanded: true,
                 selectModel: { next in tuningByModel[model] = tuning; model = next.isEmpty ? request.model : next; tuning = tuningByModel[model] ?? ModelTuning() },
                 tune: { effort, speed in if let effort { tuning.effort = effort }; if let speed { tuning.speed = speed } })
         }

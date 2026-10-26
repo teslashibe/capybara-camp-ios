@@ -415,7 +415,7 @@ struct PlanningWorkspace: View {
             if !step.output.isEmpty || !live.isEmpty {
                 let planner = version.planners[step.slot]
                 MessageView(message: Message(id: "\(version.number):\(step.ordinal)", role: "assistant", text: step.output.isEmpty ? live : step.output),
-                    metadata: "\(planner.session.provider) · \(planner.model) · \(ModelMenu.effortName(planner.tuning.effort)) effort · \(ModelMenu.speedName(planner.tuning.speed))", fontSize: 12)
+                    metadata: ModelSettingsMenu.settingsLine([planner.session.provider, planner.model], effort: planner.tuning.effort, speed: planner.tuning.speed), fontSize: 12)
             }
             else { Text(planningStateLabel(step.state)).font(.system(size: 11)).foregroundStyle(campMuted) }
             if !step.error.isEmpty { CampErrorText(step.error, size: 11) }
@@ -443,7 +443,7 @@ struct PlanningWorkspace: View {
                     DisclosureGroup("Version \(version.number) · \(planningStateLabel(version.state))", isExpanded: Binding(get: { expandedVersions.contains(version.number) }, set: { expanded in if expanded { expandedVersions.insert(version.number) } else { expandedVersions.remove(version.number) } })) {
                         VStack(alignment: .leading, spacing: 18) {
                             Text(version.brief).font(.system(size: 12)).textSelection(.enabled)
-                            ForEach(version.planners, id: \.session.id) { planner in Text("\(planner.session.provider) · \(planner.model) · \(ModelMenu.effortName(planner.tuning.effort)) effort · \(ModelMenu.speedName(planner.tuning.speed))").font(.system(size: 10)).foregroundStyle(campMuted) }
+                            ForEach(version.planners, id: \.session.id) { planner in Text(ModelSettingsMenu.settingsLine([planner.session.provider, planner.model], effort: planner.tuning.effort, speed: planner.tuning.speed)).font(.system(size: 10)).foregroundStyle(campMuted) }
                             ForEach(version.steps) { output(plan, version: version, step: $0) }
                         }.padding(.vertical, 12)
                     }

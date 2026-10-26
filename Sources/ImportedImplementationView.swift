@@ -47,7 +47,7 @@ struct ImportedImplementationView: View {
                 }
                 ModelSettingsMenu(provider: record.provider, title: "Saved request settings", sessionModel: record.model,
                     modelLabel: record.model.isEmpty ? "Not recorded" : record.model, models: [], caps: ModelOption(id: record.model, label: record.model),
-                    choice: ModelTuning(effort: record.effort, speed: record.speed), locked: true, expanded: true, selectModel: { _ in }, tune: { _, _ in })
+                    choice: ModelTuning(effort: record.effort, speed: record.speed), locked: true, sessionSettings: ReportedModelSettings(), expanded: true, selectModel: { _ in }, tune: { _, _ in })
                 CampSegmentedControl(options: [("Chat", "Chat"), ("Attempts", "Attempts")], selection: $section)
                     .frame(width: 200).accessibilityLabel("Implementation history")
                 if !history.error.isEmpty { Text(history.error).font(.caption).foregroundStyle(campMuted) }

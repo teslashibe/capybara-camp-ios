@@ -584,7 +584,7 @@ extension CampSession {
     // card but changes nothing written on it.
     func onlyTimeMoved(from old: CampSession) -> Bool {
         id == old.id && title == old.title && cwd == old.cwd && path == old.path && archived == old.archived && model == old.model &&
-            effort == old.effort && speed == old.speed && sourceLabel == old.sourceLabel && accountID == old.accountID && backend == old.backend
+            effort == old.effort && speed == old.speed && ultracode == old.ultracode && sourceLabel == old.sourceLabel && accountID == old.accountID && backend == old.backend
     }
 }
 
@@ -599,10 +599,13 @@ struct SessionFeedBatch: Sendable {
     @MainActor mutating func add(_ diff: SessionFeedDiff, overlay: [String: CampSession], current: (String) -> CampSession?) {
         for var session in diff.upserts {
             if let live = overlay[session.id] {
-                session.title = live.title; session.model = live.model; session.effort = live.effort; session.speed = live.speed
+                session.title = live.title; session.model = live.model; session.effort = live.effort; session.speed = live.speed; session.ultracode = live.ultracode
             }
+            // A read that found no settings keeps the ones already on the card.
+            let old = current(session.id)
+            if let old { session = session.keepingSettings(of: old) }
             removed.remove(session.id)
-            if !structural { structural = current(session.id).map { !session.onlyTimeMoved(from: $0) } ?? true }
+            if !structural { structural = old.map { !session.onlyTimeMoved(from: $0) } ?? true }
             upserts[session.id] = session
         }
         for id in diff.removed { upserts.removeValue(forKey: id); removed.insert(id); structural = true }

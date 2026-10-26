@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -281,7 +282,7 @@ func newCodexQuery(cols map[string]bool) (codexQuery, error) {
 			return codexQuery{}, errors.New("This Codex database has an unsupported threads schema")
 		}
 	}
-	for _, name := range []string{"creator_account_id", "archived", "model", "updated_at_ms"} {
+	for _, name := range []string{"creator_account_id", "archived", "model", "reasoning_effort", "updated_at_ms"} {
 		if cols[name] {
 			q.names = append(q.names, name)
 		}
@@ -322,7 +323,10 @@ func codexRowSession(source Source, d map[string]any) (Session, bool) {
 	s := makeSession(source, str(d["id"]), str(d["title"]), str(d["cwd"]), str(d["rollout_path"]), number(d["updated_at"]))
 	s.AccountID = str(d["creator_account_id"])
 	s.Archived = boolean(d["archived"])
+	// The columns follow settings changed since the last turn, so they are
+	// what an idle thread runs next. The tier is only in the rollout.
 	s.Model = str(d["model"])
+	s.Effort = observedEffort(d["reasoning_effort"])
 	return s, true
 }
 
@@ -395,25 +399,94 @@ func codexRolloutFiles(ctx context.Context, source Source) (*fileSessions, error
 	return files, nil
 }
 
-func codexSessions(ctx context.Context, source Source) ([]Session, error) {
+// Older threads keep model and effort from the threads columns with no tier;
+// Codex compresses their rollouts to .jsonl.zst, which Camp does not read.
+const codexTierRows = 1000
+
+func codexSessions(ctx context.Context, source Source, tiers tierCache) ([]Session, error) {
 	feed := &feedSource{source: source}
 	defer feed.close()
-	if err := feed.read(ctx, nil); err != nil {
+	if err := feed.read(ctx, &scanCache{claude: map[string]cacheEntry{}, tiers: tiers}, nil); err != nil {
 		return nil, err
 	}
 	return feed.sessions(nil), nil
 }
 
+// Bump importCacheVersion whenever a scan reads more from a transcript, so
+// sessions cached by an older reader are read again.
+const importCacheVersion = 2
+
+// importCache is import-cache.json.
+type importCache struct {
+	Version int                   `json:"version"`
+	Claude  map[string]cacheEntry `json:"claude"`
+	Codex   map[string]tierEntry  `json:"codex"`
+}
 type cacheEntry struct {
 	Signature []int64 `json:"signature"`
 	Session   Session `json:"session"`
+	// The transcript was searched for ultracode markers. Sessions with Claude
+	// Desktop settings skip that search.
+	Markers bool `json:"markers,omitempty"`
+}
+type tierEntry struct {
+	Signature []int64 `json:"signature"`
+	Speed     string  `json:"speed,omitempty"`
 }
 
-// claudeCache is import-cache.json: one parsed session per transcript file,
-// valid while the file keeps its modification time and size.
-type claudeCache struct {
-	entries map[string]cacheEntry
+func fileSignature(path string) ([]int64, bool) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	return []int64{info.ModTime().UnixNano(), info.Size()}, true
+}
+
+// tierCache reads a rollout's tier again only when the file changed. seen
+// collects the entries still in use.
+type tierCache struct {
+	saved, seen map[string]tierEntry
+	changed     bool
+}
+
+func (c *tierCache) read(ctx context.Context, path string) string {
+	signature, ok := fileSignature(path)
+	if !ok || c.saved == nil {
+		return ""
+	}
+	entry, ok := c.saved[path]
+	if !ok || !slices.Equal(entry.Signature, signature) {
+		entry = tierEntry{signature, codexRolloutTier(ctx, path)}
+		c.changed = true
+	}
+	if ctx.Err() == nil {
+		c.seen[path] = entry
+	}
+	return entry.Speed
+}
+
+// scanCache is import-cache.json in memory, shared by Scan and the session
+// feed: one parsed session per Claude transcript and one tier per Codex
+// rollout, each valid while its file keeps its modification time and size.
+type scanCache struct {
+	claude  map[string]cacheEntry
+	tiers   tierCache
 	changed bool
+}
+
+func loadScanCache(path string) *scanCache {
+	var saved importCache
+	if readJSON(path, &saved) != nil || saved.Version != importCacheVersion {
+		saved = importCache{}
+	}
+	cache := &scanCache{claude: saved.Claude, tiers: tierCache{saved: saved.Codex, seen: map[string]tierEntry{}}}
+	if cache.claude == nil {
+		cache.claude = map[string]cacheEntry{}
+	}
+	if cache.tiers.saved == nil {
+		cache.tiers.saved = map[string]tierEntry{}
+	}
+	return cache
 }
 
 // claudeIndex reads a project's sessions-index.json once, and only when a
@@ -436,8 +509,9 @@ func claudeIndex(base string) func() map[string]map[string]any {
 }
 
 // claudeSession reads one top-level transcript. ok is false for a sidechain
-// or a path that is not a regular file.
-func claudeSession(ctx context.Context, source Source, path string, index func() map[string]map[string]any, cache *claudeCache) (Session, bool, error) {
+// or a path that is not a regular file. desktop reports the sessions whose
+// Claude Desktop settings decide ultracode.
+func claudeSession(ctx context.Context, source Source, path string, index func() map[string]map[string]any, cache *scanCache, desktop func(string) bool) (Session, bool, error) {
 	stat, err := os.Stat(path)
 	if err != nil {
 		return Session{}, false, err
@@ -446,10 +520,11 @@ func claudeSession(ctx context.Context, source Source, path string, index func()
 		return Session{}, false, nil
 	}
 	sig := []int64{stat.ModTime().UnixNano(), stat.Size()}
-	if old, ok := cache.entries[path]; ok && len(old.Signature) == 2 && old.Signature[0] == sig[0] && old.Signature[1] == sig[1] {
+	id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	markers := !desktop(id)
+	if old, ok := cache.claude[path]; ok && slices.Equal(old.Signature, sig) && (old.Markers || !markers) {
 		return old.Session, true, nil
 	}
-	id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	entry := index()[id]
 	cwd, title := str(entry["projectPath"]), str(entry["summary"])
 	if title == "" {
@@ -478,8 +553,8 @@ func claudeSession(ctx context.Context, source Source, path string, index func()
 		return Session{}, false, err
 	}
 	s := makeSession(source, id, title, cwd, path, float64(stat.ModTime().UnixNano())/1e9)
-	lastSettings(ctx, "Claude", path).apply(&s)
-	cache.entries[path] = cacheEntry{sig, s}
+	claudeTranscriptSettings(ctx, path, markers).apply(&s)
+	cache.claude[path] = cacheEntry{sig, s, markers}
 	cache.changed = true
 	return s, true, nil
 }
@@ -495,7 +570,7 @@ func claudeTranscript(root, path string) (string, bool) {
 	return parts[0] + "\x00" + parts[1], true
 }
 
-func claudeFiles(ctx context.Context, source Source, cache *claudeCache) (*fileSessions, error) {
+func claudeFiles(ctx context.Context, source Source, cache *scanCache, desktop func(string) bool) (*fileSessions, error) {
 	projects, err := os.ReadDir(filepath.Join(source.Root, "projects"))
 	if err != nil {
 		return nil, err
@@ -516,7 +591,7 @@ func claudeFiles(ctx context.Context, source Source, cache *claudeCache) (*fileS
 			if !ok {
 				continue
 			}
-			s, ok, err := claudeSession(ctx, source, path, index, cache)
+			s, ok, err := claudeSession(ctx, source, path, index, cache, desktop)
 			if err != nil {
 				return nil, err
 			}
@@ -528,8 +603,8 @@ func claudeFiles(ctx context.Context, source Source, cache *claudeCache) (*fileS
 	return files, nil
 }
 
-func claudeSessions(ctx context.Context, source Source, cache map[string]cacheEntry) ([]Session, error) {
-	files, err := claudeFiles(ctx, source, &claudeCache{entries: cache})
+func claudeSessions(ctx context.Context, source Source, cache map[string]cacheEntry, metadata map[string]map[string]any) ([]Session, error) {
+	files, err := claudeFiles(ctx, source, &scanCache{claude: cache}, func(id string) bool { return metadata[id] != nil })
 	if err != nil {
 		return nil, err
 	}

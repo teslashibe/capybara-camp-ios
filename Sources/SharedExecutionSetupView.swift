@@ -125,19 +125,23 @@ struct SharedExecutionSetupView: View {
     private func settingsPanel(_ source: CloudSession) -> some View {
         let models = models(source)
         return ModelSettingsMenu(provider: source.provider, title: "Implementation model", sessionModel: source.model, modelLabel: model,
-            models: models, caps: models.first { $0.id == model } ?? ModelOption(id: model, label: model), choice: tuning, locked: pending, expanded: true,
+            models: models, caps: models.first { $0.id == model } ?? ModelOption(id: model, label: model), choice: tuning, locked: pending, sessionSettings: sessionSettings(source), expanded: true,
             selectModel: { next in tuningByModel[model] = tuning; model = next.isEmpty ? source.model : next; tuning = tuningByModel[model] ?? ModelTuning() },
             tune: { effort, speed in if let effort { tuning.effort = effort }; if let speed { tuning.speed = speed } })
     }
     private func models(_ source: CloudSession) -> [ModelOption] {
         (store.localSource(for: "camp:" + source.id) ?? store.sessions.first { $0.id == "camp:" + source.id }).map(store.availableModels) ?? []
     }
+    // The implementation resumes the executor session, so an empty choice keeps its settings.
+    private func sessionSettings(_ source: CloudSession) -> ReportedModelSettings {
+        store.sessions.first { $0.id == "camp:" + source.id }.flatMap(store.sessionSettings) ?? ReportedModelSettings()
+    }
     private func ownerName(_ id: String) -> String { id == cloud.scope?.userId ? "You" : cloud.members.first { $0.userId == id }?.name ?? "Teammate" }
     private func approvalPanel(_ value: SharedExecutionApproval) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack { ProviderMark(provider: value.provider, size: 18); Text(value.state == "approved" ? "Approved · Ready to implement" : "Approval request").font(.headline) }
             ModelSettingsMenu(provider: value.provider, title: "Implementation model", sessionModel: value.model, modelLabel: value.model,
-                models: [], caps: ModelOption(id: value.model, label: value.model), choice: ModelTuning(effort: value.effort, speed: value.speed), locked: true, expanded: true, selectModel: { _ in }, tune: { _, _ in })
+                models: [], caps: ModelOption(id: value.model, label: value.model), choice: ModelTuning(effort: value.effort, speed: value.speed), locked: true, sessionSettings: ReportedModelSettings(), expanded: true, selectModel: { _ in }, tune: { _, _ in })
             PlanningLocationLabel(execution: value.execution)
             Text(value.settings?.summary ?? "Permissions unavailable").font(.caption).foregroundStyle(campMuted)
             Text("Plan version \(value.planVersion) · \(ownerName(value.ownerUserId)) · \(cloud.sessions.first { $0.id == value.sessionId }?.profileLabel ?? value.provider)").font(.caption).foregroundStyle(campMuted)

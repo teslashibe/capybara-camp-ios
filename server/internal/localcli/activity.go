@@ -16,15 +16,16 @@ type ActivityRequest struct {
 }
 
 type LiveState struct {
-	ID       string  `json:"id"`
-	SourceID string  `json:"sourceID"`
-	State    string  `json:"state"`
-	Model    string  `json:"model"`
-	Effort   string  `json:"effort,omitempty"`
-	Speed    string  `json:"speed,omitempty"`
-	Children []Child `json:"children"`
-	Owner    string  `json:"owner"`
-	PID      int     `json:"pid"`
+	ID        string  `json:"id"`
+	SourceID  string  `json:"sourceID"`
+	State     string  `json:"state"`
+	Model     string  `json:"model"`
+	Effort    string  `json:"effort,omitempty"`
+	Speed     string  `json:"speed,omitempty"`
+	Ultracode bool    `json:"ultracode,omitempty"`
+	Children  []Child `json:"children"`
+	Owner     string  `json:"owner"`
+	PID       int     `json:"pid"`
 }
 
 type ActivityResult struct {
@@ -148,8 +149,8 @@ func (a *App) Activity(parent context.Context, request ActivityRequest) (Activit
 				title = str(row["name"])
 			}
 			s := makeSession(source, id, title, str(row["cwd"]), path, float64(info.ModTime().UnixNano())/1e9)
-			s.Model = str(meta["model"])
-			lastSettings(ctx, "Claude", path).apply(&s)
+			claudeTranscriptSettings(ctx, path, meta == nil).apply(&s)
+			claudeDesktopSettings(&s, meta)
 			children := []Child{}
 			if (state == "running" || s.ID == request.SelectedID) && ctx.Err() == nil {
 				// A slow, partial or missing child scan never invalidates the
@@ -163,7 +164,7 @@ func (a *App) Activity(parent context.Context, request ActivityRequest) (Activit
 					children = []Child{}
 				}
 			}
-			result.Activity = append(result.Activity, LiveState{ID: s.ID, SourceID: source.ID, State: state, Model: s.Model, Effort: s.Effort, Speed: s.Speed, Children: children, Owner: "Claude Code", PID: int(number(row["pid"]))})
+			result.Activity = append(result.Activity, LiveState{ID: s.ID, SourceID: source.ID, State: state, Model: s.Model, Effort: s.Effort, Speed: s.Speed, Ultracode: s.Ultracode, Children: children, Owner: "Claude Code", PID: int(number(row["pid"]))})
 			result.Sessions = append(result.Sessions, s)
 		}
 	}

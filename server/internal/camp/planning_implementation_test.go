@@ -139,6 +139,9 @@ func TestImplementationDispatchReplayAndWorkerCapability(t *testing.T) {
 	if err != nil || next.State != "pending_approval" || next.ProviderSessionID != providerID {
 		t.Fatal("remote follow-up bypassed approval or lost identity", err)
 	}
+	if next.Speed != "" {
+		t.Fatal("An untouched follow-up picked a speed", next.Speed)
+	}
 	if _, err = s.ActOnRequest(t.Context(), actors[1], c.ID, next.ID, uuid.NewString(), RequestAction{Action: "approve"}); err != nil {
 		t.Fatal(err)
 	}

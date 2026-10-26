@@ -112,6 +112,42 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(store.tuning(b).effort == "low", "Observing a run must not overwrite the next reply's settings")
         let reportedMenu = ModelSettingsMenu(provider: "Claude", title: b.title, sessionModel: b.model, modelLabel: "next-model", models: [], caps: ModelOption(id: "next-model", label: "Next"), choice: store.tuning(b), locked: false, reported: store.reportedSettings(b), selectModel: { _ in }, tune: { _, _ in })
         precondition(reportedMenu.displayedModel == "opus" && reportedMenu.effortTitle == "Max")
+        // Cards show what each session runs with, never Camp's next-reply choice or a guess.
+        let cards = CampStore(stateDirectory: root.appendingPathComponent("cards"))
+        var claude = CampSession(id: "claude-c", sessionID: "c", provider: "Claude", sourceID: "source-c", sourceLabel: "Work", root: "/tmp", title: "Ship it", cwd: "/tmp", updated: 3, path: "", accountID: "", archived: false, model: "claude-opus-5-5", effort: "max", speed: "fast")
+        let codex = CampSession(id: "codex-d", sessionID: "d", provider: "Codex", sourceID: "source-d", sourceLabel: "Personal", root: "/tmp", title: "Fix it", cwd: "/tmp", updated: 4, path: "", accountID: "", archived: false, model: "sol", effort: "high", speed: "ultrafast")
+        let unknown = CampSession(id: "codex-e", sessionID: "e", provider: "Codex", sourceID: "source-d", sourceLabel: "Personal", root: "/tmp", title: "Old", cwd: "/tmp", updated: 1, path: "", accountID: "", archived: false)
+        cards.applyImport(ImportResult(sessions: [claude, codex, unknown], sources: [], errors: []))
+        precondition(ModelMenu(store: cards, session: claude).settings.cardText == "Max effort · Fast")
+        precondition(ModelMenu(store: cards, session: codex).settings.cardText == "High effort · Ultra Fast")
+        let blankCard = ModelMenu(store: cards, session: unknown).settings
+        precondition(blankCard.cardText.isEmpty && blankCard.cardModel == "Model not recorded", "An unknown setting is left out, never shown as Default")
+        precondition(ModelMenu(store: cards, session: unknown, expanded: true).settings.effortTitle == "Same as session")
+        let header = ModelMenu(store: cards, session: claude, expanded: true).settings
+        precondition(header.effortTitle == "Max · same as session" && header.displayedModel == "claude-opus-5-5 · same as session")
+        precondition(header.effortEntries[1].title == "Same as session · Max" && header.effortEntries[1].checked)
+        precondition(header.speedTitle == "Fast · same as session" && header.speedEntries[1].title == "Same as session · Fast" && header.speedEntries[1].checked)
+        cards.modelTuning[claude.id] = [claude.model: ModelTuning(effort: "low", speed: "standard")]
+        let picked = ModelMenu(store: cards, session: claude).settings
+        precondition(picked.effortTitle == "Low" && picked.cardText == "Max effort · Fast", "A next-reply choice changes the header, not the card")
+        claude.effort = "xhigh"; claude.speed = "standard"; claude.ultracode = true
+        let ultracode = ModelMenu(store: cards, session: claude).settings
+        precondition(ultracode.cardText == "Ultracode · Extra high effort" && ultracode.effortEntries.contains { $0.title == "Camp replies run without Ultracode" })
+        // Reads that found nothing keep earlier values; an effort read settles ultracode.
+        var observed = codex; observed.effort = "ultra"; observed.speed = "fast"
+        cards.applyActivity(ActivityResult(activity: [], sessions: [observed, claude], models: [:], errors: [:]))
+        var blank = codex; blank.effort = nil; blank.speed = nil
+        cards.applyImport(ImportResult(sessions: [claude, blank, unknown], sources: [], errors: []))
+        precondition(cards.sessions.first { $0.id == codex.id }.map { $0.effort == "ultra" && $0.speed == "fast" } == true, "A scan without settings wiped live-filled values")
+        var unread = claude; unread.effort = nil; unread.ultracode = nil
+        cards.applyActivity(ActivityResult(activity: [], sessions: [unread], models: [:], errors: [:]))
+        precondition(cards.sessions.first { $0.id == claude.id }?.ultracode == true)
+        var off = claude; off.ultracode = nil
+        cards.applyActivity(ActivityResult(activity: [], sessions: [off], models: [:], errors: [:]))
+        precondition(cards.sessions.first { $0.id == claude.id }.map { $0.ultracode == nil && $0.effort == "xhigh" } == true)
+        let running = LiveState(id: claude.id, sourceID: claude.sourceID, state: "running", model: "claude-opus-5-5", children: [], owner: "Claude Code", pid: 2, effort: "xhigh", ultracode: true)
+        cards.applyActivity(ActivityResult(activity: [running], sessions: [], models: [:], errors: [:]))
+        precondition(cards.reportedSettings(off)?.ultracode == true && cards.sessionSettings(off) == ReportedModelSettings(model: "claude-opus-5-5", effort: "xhigh", speed: "standard", ultracode: true))
         store.applyActivity(ActivityResult(activity: [external], sessions: [], models: [:], errors: [:]))
         precondition(store.reportedSettings(b)?.effort == nil, "Missing runtime metadata must stay unknown")
         store.move(b.id, .done)
@@ -136,16 +172,29 @@ private struct NoPromotionWork: CampPublishingTransport {
         store.selectModel(a, "sol"); store.tune(a, effort: "ultra", speed: "ultrafast")
         precondition(store.tuning(a) == ModelTuning(effort: "ultra", speed: "ultrafast"))
         store.selectModel(a, "luna")
-        precondition(store.tuning(a).speed == "standard")
+        precondition(store.tuning(a).speed.isEmpty, "An untouched speed follows the session")
         store.tune(a, effort: "max", speed: "fast")
         store.selectModel(a, "sol")
         precondition(store.tuning(a).speed == "ultrafast")
+        store.tune(a, speed: "")
+        precondition(store.tuning(a) == ModelTuning(effort: "ultra"))
+        store.tune(a, speed: "ultrafast")
         let restarted = CampStore(stateDirectory: root)
         precondition(restarted.tuning(a) == store.tuning(a))
         store.selectModel(a, "luna"); store.tune(a, speed: "ultrafast")
         precondition(store.tuning(a).speed == "fast")
         let tuningPermissions = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent("model-tuning.json").path)
         precondition(tuningPermissions[.posixPermissions] as? Int == 0o600)
+        // Saved choices from before speed could follow the session held "standard"
+        // for every untouched choice. They now follow the session; explicit picks
+        // saved since then stay.
+        let migrated = root.appendingPathComponent("migrated")
+        try FileManager.default.createDirectory(at: migrated, withIntermediateDirectories: true)
+        try Data(#"{"codex-a":{"sol":{"effort":"high","speed":"standard"},"luna":{"effort":"low","speed":"fast"}}}"#.utf8).write(to: migrated.appendingPathComponent("model-tuning.json"))
+        let upgraded = CampStore(stateDirectory: migrated)
+        precondition(upgraded.modelTuning[a.id] == ["sol": ModelTuning(effort: "high"), "luna": ModelTuning(effort: "low", speed: "fast")])
+        upgraded.modelCatalogs = store.modelCatalogs; upgraded.selectModel(a, "sol"); upgraded.tune(a, speed: "standard")
+        precondition(CampStore(stateDirectory: migrated).modelTuning[a.id]?["sol"] == ModelTuning(effort: "high", speed: "standard"), "An explicit Standard was migrated away")
         store.selectedID = a.id; store.conversations[a.id] = LocalConversation(session: a, history: [], prompt: "fixture")
         store.draft = "First queued prompt"; store.enqueueDraft()
         store.draft = "Second queued prompt"; store.enqueueDraft()
