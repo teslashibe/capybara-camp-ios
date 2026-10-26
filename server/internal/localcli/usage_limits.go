@@ -19,6 +19,10 @@ import (
 
 const limitMessageLimit = 1024
 
+// limitNow is the clock the drivers judge resets against; tests pin it to the
+// lab capture time.
+var limitNow = time.Now
+
 // limitEvent builds the "limit" event. resetsAt is epoch seconds, or 0 when
 // the provider gave no reset (credits, quota and plan limits).
 func limitEvent(provider, kind string, resetsAt int64, message, source string) map[string]any {

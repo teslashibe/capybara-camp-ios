@@ -246,6 +246,8 @@ func mustZone(t *testing.T, name string) *time.Location {
 // The detectors run inside the real drivers: a limit is reported before the
 // failed result, which stays as it was.
 func TestCodexTurnReportsLimitBeforeItsFailure(t *testing.T) {
+	limitNow = func() time.Time { return labNow }
+	t.Cleanup(func() { limitNow = time.Now })
 	frames := labFrames(t, "codex-frames.jsonl")
 	f := &turnFixture{}
 	for _, frame := range frames["limit5h"] {

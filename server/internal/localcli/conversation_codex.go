@@ -294,7 +294,7 @@ func codexTurn(connection turnConnection, request conversationRequest, controls 
 			}
 		}
 		if method == "error" && params["willRetry"] == false {
-			if event := limits.failure(object(params["error"]), "error", time.Now()); event != nil {
+			if event := limits.failure(object(params["error"]), "error", limitNow()); event != nil {
 				if err := emit(event); err != nil {
 					return err
 				}
@@ -334,7 +334,7 @@ func codexTurn(connection turnConnection, request conversationRequest, controls 
 				if message == "" {
 					message = "Codex did not complete the turn"
 				}
-				if event := limits.failure(object(turn["error"]), "result", time.Now()); event != nil {
+				if event := limits.failure(object(turn["error"]), "result", limitNow()); event != nil {
 					if err := emit(event); err != nil {
 						return err
 					}

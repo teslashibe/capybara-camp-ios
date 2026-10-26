@@ -246,7 +246,7 @@ func claudeTurn(connection turnConnection, request conversationRequest, controls
 				if event["is_api_error_message"] == true {
 					// Claude's own error text, not a reply from the model.
 					synthetic = synthetic || str(message["model"]) == "<synthetic>" && str(event["error"]) == "rate_limit"
-					if limit := claudeLimit(event, textBlocks(message["content"]), "error", time.Now()); limit != nil {
+					if limit := claudeLimit(event, textBlocks(message["content"]), "error", limitNow()); limit != nil {
 						limited = true
 						if err := emit(limit); err != nil {
 							return err
@@ -314,9 +314,9 @@ func claudeTurn(connection turnConnection, request conversationRequest, controls
 							message = "Claude did not complete the turn"
 						}
 						if !limited {
-							limit := claudeLimit(event, str(event["result"]), "result", time.Now())
+							limit := claudeLimit(event, str(event["result"]), "result", limitNow())
 							if limit == nil {
-								limit = claudeTextLimit(event, synthetic, time.Now())
+								limit = claudeTextLimit(event, synthetic, limitNow())
 							}
 							if limit != nil {
 								if err := emit(limit); err != nil {
