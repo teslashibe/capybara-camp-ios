@@ -29,7 +29,7 @@ struct ReturnTransferView: View {
                     Text("Finish or cancel the other return to this Mac first").font(.caption)
                 }
             } else {
-                Text("Keep this ticket, its main chat and its sub-agents").font(.system(size:12))
+                Text("Keep this ticket, its main chat and its subagents").font(.system(size:12))
                 content
                 if !transfer.error.isEmpty {
                     CampErrorText(transfer.error, size: 11)
@@ -48,8 +48,8 @@ struct ReturnTransferView: View {
         }
         .onChange(of:sources.map(\.id)) { _, ids in if !ids.contains(sourceID) { sourceID = ids.first ?? "" } }
         .onChange(of:transfer.handoff?.id) { _, _ in contextApproved = false; executionApproved = false }
-        // Every selectable change starts selected; a new inspection starts over.
-        .onChange(of:transfer.changes,initial:true) { _, changes in selected = Set(changes?.eligiblePaths ?? []) }
+        // A new inspection starts over from the default selection.
+        .onChange(of:transfer.changes,initial:true) { _, changes in selected = changes?.initialSelection ?? [] }
         .popover(isPresented:Binding(get:{previewPath != nil},set:{if !$0 {previewPath = nil;previewText = ""}})) {
             VStack(alignment:.leading,spacing:10) {
                 Text(previewPath ?? "Captured file").font(.headline)
@@ -76,6 +76,8 @@ struct ReturnTransferView: View {
                 Text("Pinned Git revision · \(changes.baseCommit.prefix(12))").font(.system(size:11,design:.monospaced))
                 if changes.files.isEmpty { Text("No working-tree changes").font(.caption).foregroundStyle(campMuted) }
                 TransferSelectAllToggle(paths:changes.eligiblePaths,selected:$selected)
+                if selected.count > TransferChanges.selectionLimit { CampErrorText(TransferChanges.limitHint, size: 11) }
+                else if let note = changes.selectionNote { Text(note).font(.caption).foregroundStyle(campMuted) }
                 LazyVStack(alignment:.leading,spacing:10) {
                     ForEach(changes.files) { file in
                         Toggle(isOn:Binding(get:{selected.contains(file.path)},set:{if $0 {selected.insert(file.path)} else {selected.remove(file.path)}})) {
@@ -85,7 +87,7 @@ struct ReturnTransferView: View {
                 }
                 Text("Credentials, .env files and provider folders are excluded").font(.caption).foregroundStyle(campMuted)
                 Button("Review selected changes") { Task { await transfer.capture(paths:selected.sorted()) } }
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy || transfer.working || selected.count > 256)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy || transfer.working || selected.count > TransferChanges.selectionLimit)
             }
         case "downloading":
             ProgressView("Downloading files and session history")
@@ -95,7 +97,8 @@ struct ReturnTransferView: View {
                 if let commits = review.commits {
                     TransferCommitSummaryView(commits:commits)
                 }
-                Text("\(review.files.count) reviewed project changes · \(max(0,(transfer.history?.streams.count ?? 1)-1)) sub-agents").font(.caption)
+                let subagents = max(0,(transfer.history?.streams.count ?? 1)-1)
+                Text("\(review.files.count) reviewed project \(review.files.count == 1 ? "change" : "changes") · \(subagents) \(subagents == 1 ? "subagent" : "subagents")").font(.caption)
                 ForEach(review.files) { file in
                     HStack {
                         Image(systemName:file.deleted ? "minus.circle" : "doc.text"); Text(file.path).lineLimit(2); Spacer()
@@ -105,7 +108,7 @@ struct ReturnTransferView: View {
                     }.font(.caption)
                 }
                 if !review.excluded.isEmpty {
-                    DisclosureGroup("Excluded · \(review.excluded.count) files") {
+                    DisclosureGroup(TransferChanges.excludedLabel(review.excluded.count)) {
                         ForEach(review.excluded) { Text("\($0.path) · \($0.label)").font(.caption) }
                     }
                 }

@@ -23,6 +23,11 @@ import Foundation
         var unresolved=changes;unresolved.remoteBaseCommit=nil
         precondition(unresolved.reviewHints(selected:2,hasInput:true,historySynced:true)==["Go back and choose the repository again so Camp can find the last shared commit"],"Missing ancestor disabled review silently")
         precondition(TransferSelectAllToggle.label(1)=="1 change" && TransferSelectAllToggle.label(3)=="All 3 changes")
+        precondition(changes.initialSelection==Set(["a.swift","b.swift"]) && changes.selectionNote==nil,"Selectable changes did not start selected")
+        let large=TransferChanges(baseCommit:String(repeating:"a",count:40),branch:"main",files:(0...TransferChanges.selectionLimit).map {.init(path:"f\($0).swift",kind:"modified")})
+        precondition(large.initialSelection.isEmpty && large.reviewHints(selected:large.initialSelection.count,hasInput:true,historySynced:true).allSatisfy {$0 != TransferChanges.limitHint},"A large change set started blocked")
+        precondition(large.selectionNote=="Select up to 256 of the 257 changes")
+        precondition(TransferChanges.excludedLabel(1)=="Excluded · 1 file" && TransferChanges.excludedLabel(2)=="Excluded · 2 files")
         precondition(TransferReviewView.reviewedCount(0)=="No local changes will move" && TransferReviewView.reviewedCount(1)=="1 reviewed project change" && TransferReviewView.reviewedCount(2)=="2 reviewed project changes")
         precondition(TransferReviewView.noChangesMessage(1).hasSuffix("1 uncommitted change stays on this Mac") && TransferReviewView.noChangesMessage(4).hasSuffix("4 uncommitted changes stay on this Mac"))
         for code in [400,403,404,409,422] {precondition(CampTransfer.needsNewReview(CampCloudError.server(code,"x")),"\(code) offered a retry that repeats it")}

@@ -32,6 +32,14 @@ struct TransferChanges: Codable, Equatable, Sendable {
     static let limitHint = "Select no more than 256 files"
     /// Files that can be selected. Excluded files never move.
     var eligiblePaths: [String] { files.compactMap { $0.excluded == nil ? $0.path : nil } }
+    /// Every selectable change starts selected while they fit in one move;
+    /// past the limit the selection starts empty so Review isn't blocked.
+    var initialSelection: Set<String> { eligiblePaths.count <= Self.selectionLimit ? Set(eligiblePaths) : [] }
+    /// Says how many of a large change set fit, before any are selected.
+    var selectionNote: String? {
+        eligiblePaths.count > Self.selectionLimit ? "Select up to \(Self.selectionLimit) of the \(eligiblePaths.count.formatted()) changes" : nil
+    }
+    static func excludedLabel(_ count: Int) -> String { "Excluded · \(count.formatted()) \(count == 1 ? "file" : "files")" }
     /// Why the selected changes cannot be reviewed yet. Empty when they can.
     func reviewHints(selected: Int, hasInput: Bool, historySynced: Bool) -> [String] {
         var hints: [String] = []

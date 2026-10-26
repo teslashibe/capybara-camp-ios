@@ -29,7 +29,7 @@ struct TransferReviewView: View {
             } else if let job {
                 Text("\(local.provider) · \(accountLabel.isEmpty ? "Selected cloud account" : accountLabel)").font(.caption).foregroundStyle(campMuted)
                 HStack { Label("Selected session history",systemImage:"checkmark");Spacer();Text("Revision \(job.session.transcriptRevision)") }.font(.caption)
-                if let history=job.capture.history {Text("Main chat and \(history.children.count) subagents").font(.caption).foregroundStyle(campMuted)}
+                if let history=job.capture.history {Text("Main chat and \(history.children.count) \(history.children.count==1 ? "subagent" : "subagents")").font(.caption).foregroundStyle(campMuted)}
                 if let workspace=job.workspace {
                     Text("\(workspace.repositoryName) · @\(workspace.githubLogin)").font(.caption)
                 }
@@ -43,7 +43,7 @@ struct TransferReviewView: View {
                     }.font(.caption)
                 }
                 if !job.capture.excluded.isEmpty {
-                    DisclosureGroup("Excluded · \(job.capture.excluded.count) files") {
+                    DisclosureGroup(TransferChanges.excludedLabel(job.capture.excluded.count)) {
                         ForEach(job.capture.excluded) { file in Text("\(file.path) · \(file.label)").font(.caption).foregroundStyle(campMuted) }
                     }
                 }
@@ -65,6 +65,7 @@ struct TransferReviewView: View {
                 let eligible=changes.eligiblePaths
                 let hints=changes.reviewHints(selected:selected.count,hasInput:input != nil,historySynced:history?.valid==true)
                 TransferSelectAllToggle(paths:eligible,selected:$selected)
+                if let note=changes.selectionNote,selected.count<=TransferChanges.selectionLimit {Text(note).font(.caption).foregroundStyle(campMuted)}
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:8) {
                         ForEach(changes.files) { file in
@@ -110,8 +111,8 @@ struct TransferReviewView: View {
             if let job,["complete","cancelled"].contains(job.phase) {await transfer.resetReview()}
             if job==nil {await transfer.inspect(local,repository:repositoryName,ref:input?.ref ?? "")}
         }
-        // Every selectable change starts selected; a new inspection starts over.
-        .onChange(of:transfer.changes,initial:true) {_,changes in selected=Set(changes?.eligiblePaths ?? [])}
+        // A new inspection starts over from the default selection.
+        .onChange(of:transfer.changes,initial:true) {_,changes in selected=changes?.initialSelection ?? []}
         // Cancel and review again waits for the cancellation to settle before reading the files.
         .onChange(of:reviewAgain && job?.phase=="cancelled" && !transfer.working) {_,ready in if ready {startOver()}}
         .popover(isPresented:Binding(get:{previewPath != nil},set:{if !$0 {previewPath=nil;previewText=""}})) {
