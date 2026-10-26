@@ -2,7 +2,8 @@ import Foundation
 import SwiftUI
 
 @MainActor final class CampConnection: ObservableObject {
-    @Published var server = "https://api.capybaracamp.com"
+    nonisolated static let defaultServer = "https://api.capybaracamp.com"
+    @Published var server = CampConnection.defaultServer
     @Published var email = ""
     @Published var code = ""
     @Published var codeRequested = false

@@ -99,7 +99,8 @@ struct CampConnectionView: View {
         }.textFieldStyle(.roundedBorder)
             .confirmationDialog("Sign out of Camp?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { run { await cloud.signOut() } }
-                Button(cloud.unsyncedChanges > 0 ? "Wait for sync" : "Cancel", role: .cancel) {}
+                // Staying signed in lets the waiting changes finish syncing.
+                Button(cloud.unsyncedChanges > 0 ? "Stay signed in" : "Cancel", role: .cancel) {}
             } message: { Text(CampConnection.signOutMessage(unsynced: cloud.unsyncedChanges)) }
     }
     private func run(_ operation: @escaping @MainActor () async -> Void) {
@@ -116,17 +117,22 @@ struct CampSignInForm: View {
     // task. Embedded elsewhere, the host keeps its own default button.
     var primary = false
     @State private var resent = false
+    @State private var otherServer = false
+    // Most people use the hosted Camp; a team server stays one click away.
+    private var showsServer: Bool { otherServer || cloud.server != CampConnection.defaultServer }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Connect to your shared Camp").font(.headline)
             Text("Sign in to your team's server to share selected sessions. Your local Codex and Claude logins stay on this Mac.")
                 .font(.system(size: 12)).foregroundStyle(campMuted)
-            TextField("Camp server", text: $cloud.server).textContentType(.URL)
-                .accessibilityLabel("Camp server address").disabled(cloud.codeRequested || cloud.busy)
+            if showsServer {
+                TextField("Camp server", text: $cloud.server).textContentType(.URL)
+                    .accessibilityLabel("Camp server address").disabled(cloud.codeRequested || cloud.busy)
+            }
             TextField("Email address", text: $cloud.email).textContentType(.emailAddress)
                 .accessibilityLabel("Camp email address").disabled(cloud.codeRequested || cloud.busy)
             if cloud.codeRequested {
-                Text(resent ? "We sent a new code to \(cloud.email)" : "Enter the code we sent to \(cloud.email)")
+                Text((resent ? "We sent a new code to \(cloud.email)" : "Enter the code we sent to \(cloud.email)") + " · It expires in 10 minutes")
                     .font(.system(size: 12)).foregroundStyle(campMuted)
                 TextField("Email code", text: $cloud.code).textContentType(.oneTimeCode)
                     .accessibilityLabel("Email verification code").disabled(cloud.busy)
@@ -138,8 +144,11 @@ struct CampSignInForm: View {
                         .buttonStyle(.borderedProminent).tint(campGreen).keyboardShortcut(primary ? KeyboardShortcut.defaultAction : nil).disabled(cloud.busy || cloud.code.isEmpty)
                 }
             } else {
-                Button("Send sign-in code") { Task { await cloud.sendCode() } }
-                    .buttonStyle(.borderedProminent).tint(campGreen).keyboardShortcut(primary ? KeyboardShortcut.defaultAction : nil).disabled(cloud.busy || cloud.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                HStack {
+                    Button("Send sign-in code") { Task { await cloud.sendCode() } }
+                        .buttonStyle(.borderedProminent).tint(campGreen).keyboardShortcut(primary ? KeyboardShortcut.defaultAction : nil).disabled(cloud.busy || cloud.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if !showsServer { Button("Use a different server") { otherServer = true }.disabled(cloud.busy) }
+                }
             }
         }.textFieldStyle(.roundedBorder)
     }
