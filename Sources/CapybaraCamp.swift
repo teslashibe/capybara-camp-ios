@@ -287,6 +287,12 @@ final class TranscriptWatch {
     var cloudRestoreFinished = false
     var hasImportedSessions = false
     private var externalRuns: [String: String] = [:]
+    // Each live card's last successful status check: when it came, and the last
+    // state it reported other than unknown.
+    private var liveConfirmed: [String: (at: Date, state: String)] = [:]
+    var clock: () -> Date = Date.init
+    // How long a failed or slow status check keeps a card's last confirmed state.
+    static let liveGrace: TimeInterval = 90
     private var backgroundPoll: Task<Void, Never>?
     @Published var shareSheet: CampSession?
     @Published var planPromotionSheet: CampSession?
@@ -935,7 +941,14 @@ final class TranscriptWatch {
             models: polledActivity.models,
             errors: polledActivity.errors.merging(codexActivity.errors.filter { allowed.contains($0.key) }) { _, new in new })
         var next = Dictionary(result.activity.map { ($0.id, $0) }, uniquingKeysWith: { first, second in second.state == "running" ? second : first })
-        for (id, var old) in activity where result.errors[old.sourceID] != nil { old.state = "unknown"; next[id] = old }
+        let now = clock(), confirmed = liveConfirmed
+        for (id, live) in next { liveConfirmed[id] = (now, live.state == "unknown" ? confirmed[id]?.state ?? "unknown" : live.state) }
+        for (id, var old) in activity where next[id] == nil && result.errors[old.sourceID] != nil {
+            // A failed or slow status check is not evidence that a turn ended:
+            // keep the last confirmed state for a while, then say it is unavailable.
+            if let last = confirmed[id], now.timeIntervalSince(last.at) < Self.liveGrace { next[id] = old; continue }
+            old.state = "unknown"; next[id] = old
+        }
         for (id, run) in conversations {
             next.removeValue(forKey: id)
             if planning.ticket(id)?.implementation != nil {
@@ -943,9 +956,16 @@ final class TranscriptWatch {
             }
         }
         let previousActivity = activity
-        for (id, live) in next where live.state == "running" && previousActivity[id]?.state != "running" { externalRuns[id] = UUID().uuidString }
+        // A card whose status was unavailable resumes from its last confirmed state.
+        func before(_ id: String) -> String? {
+            guard let previous = previousActivity[id]?.state else { return nil }
+            return previous == "unknown" ? confirmed[id]?.state : previous
+        }
+        for (id, live) in next where live.state == "running" && before(id) != "running" { externalRuns[id] = UUID().uuidString }
         if activity != next { activity = next }
-        for (id, previous) in previousActivity where previous.state == "running" && next[id]?.state != "running" {
+        // Unavailable status is not a finished turn, so it neither files the card
+        // under Needs you nor sends "finished"; the next confirmed state decides.
+        for id in previousActivity.keys where before(id) == "running" && !["running", "unknown"].contains(next[id]?.state ?? "") {
             let ticket = planning.tickets.first { plan in
                 guard let execution = plan.implementation else { return false }
                 return execution.executor.session.sourceID + ":" + execution.providerSessionID == id
@@ -955,7 +975,8 @@ final class TranscriptWatch {
                 notifications.record(key: "external:" + run, sessionID: session.id, title: session.title, kind: "finished")
             }
         }
-        externalRuns = externalRuns.filter { next[$0.key]?.state == "running" }
+        externalRuns = externalRuns.filter { ["running", "unknown"].contains(next[$0.key]?.state ?? "") }
+        liveConfirmed = liveConfirmed.filter { next[$0.key] != nil }
         if modelCatalogs != result.models { modelCatalogs = result.models }
         let currentError = result.errors.values.sorted().joined(separator: " · ")
         if activityError != currentError { activityError = currentError }
