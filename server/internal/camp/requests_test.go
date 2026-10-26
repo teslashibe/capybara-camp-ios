@@ -25,8 +25,9 @@ func TestAvailableClaimsAndReleaseBeforeStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, session := range []Session{first, second} {
-		if _, err := s.CreateRequest(ctx, owner, c.ID, session.ID, uuid.NewString(), RequestInput{Prompt: "Run only where available"}); err != nil {
-			t.Fatal(err)
+		// An untouched request keeps the session's own effort and speed.
+		if r, err := s.CreateRequest(ctx, owner, c.ID, session.ID, uuid.NewString(), RequestInput{Prompt: "Run only where available"}); err != nil || r.Speed != "" || r.Effort != "" {
+			t.Fatal(r, err)
 		}
 	}
 	if r, err := s.ClaimAvailableRequest(ctx, owner, c.ID, uuid.NewString(), nil); err != nil || r != nil {

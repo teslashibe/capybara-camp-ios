@@ -193,6 +193,12 @@ func runConversationClaudeFixture() {
 			read()
 		}
 	}
+	if want := os.Getenv("CAMP_LOCAL_TEST_EFFORT"); want != "" {
+		index := slices.Index(os.Args, "--effort")
+		if index < 0 || index+1 >= len(os.Args) || os.Args[index+1] != want || slices.Contains(os.Args, "--settings") {
+			os.Exit(6)
+		}
+	}
 	mode := "default"
 	for index, arg := range os.Args {
 		if arg == "--permission-mode" && index+1 < len(os.Args) {
@@ -251,6 +257,13 @@ func TestConversationRealProviderProcessesStreamAndApprove(t *testing.T) {
 				pidPath := filepath.Join(a.Config.Home, "child.pid")
 				a.Config.Environment = append(a.Config.Environment, "CAMP_LOCAL_TEST_PID="+pidPath)
 				session := Session{Provider: provider, Root: a.Config.Home, CWD: a.Config.Home, SessionID: "00000000-0000-0000-0000-000000000001"}
+				if provider == "Claude" && mode == "chat" {
+					// claude --resume would start at the settings default, so a reply
+					// that keeps the session's effort names it.
+					session.Model = "claude-opus-5-5"
+					write(t, filepath.Join(a.Config.Home, "projects/p", session.SessionID+".jsonl"), claudeReply(`"effort":"xhigh",`)+"\n")
+					a.Config.Environment = append(a.Config.Environment, "CAMP_LOCAL_TEST_EFFORT=xhigh")
+				}
 				request := conversationRequest{Session: session, Mode: mode, Prompt: "Synthetic test"}
 				if mode == "implementation" {
 					request.NewSession, request.ExecutionApproved = true, true

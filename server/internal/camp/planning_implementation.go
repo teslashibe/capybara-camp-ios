@@ -129,10 +129,7 @@ func (s *Store) DispatchPlanningExecution(ctx context.Context, a auth.Actor, cam
 // permission to send arbitrary future prompts.
 func (s *Store) ContinueImplementation(ctx context.Context, a auth.Actor, campID, planID, id, key string, in RequestInput) (Request, error) {
 	in.Prompt = strings.TrimSpace(in.Prompt)
-	if in.Speed == "" {
-		in.Speed = "standard"
-	}
-	if in.Prompt == "" || len(in.Prompt) > 65536 || len(in.Model) > 200 || len(in.Sources) > 20 || !oneOf(in.Effort, "", "low", "medium", "high", "xhigh", "max", "ultra") || !oneOf(in.Speed, "standard", "fast", "ultrafast") {
+	if in.Prompt == "" || len(in.Prompt) > 65536 || len(in.Model) > 200 || len(in.Sources) > 20 || !oneOf(in.Effort, "", "low", "medium", "high", "xhigh", "max", "ultra") || !oneOf(in.Speed, "", "standard", "fast", "ultrafast") {
 		return Request{}, ErrInput
 	}
 	tx, err := s.pool.Begin(ctx)

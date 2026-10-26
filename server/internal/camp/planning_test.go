@@ -353,8 +353,11 @@ func TestPlanningRejectsChangedAssignmentsAndInvalidOutput(t *testing.T) {
 	if _, err := s.CreatePlanning(ctx, a, c.ID, uuid.NewString(), input); !errors.Is(err, ErrInput) {
 		t.Fatal("unsupported Claude speed accepted", err)
 	}
-	input.Planners[1].Speed = "standard"
+	input.Planners[1].Speed = ""
 	p := createAndStartPlanning(t, s, a, c, input)
+	if p.Version.Planners[1].Speed != "" {
+		t.Fatal("An untouched planner speed became", p.Version.Planners[1].Speed)
+	}
 	r := claimPlanning(t, s, a, c, input)
 	if _, err := s.ActOnRequest(ctx, a, c.ID, r.ID, uuid.NewString(), RequestAction{Action: "start", LeaseToken: r.LeaseToken}); err != nil {
 		t.Fatal(err)

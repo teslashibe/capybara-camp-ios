@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -240,6 +241,31 @@ func claudeTranscriptSettings(ctx context.Context, path string, markers bool) ru
 		return nil
 	})
 	return result
+}
+
+// claudeResumeSettings fills an effort or speed that Camp left to the session.
+// claude --resume starts at the settings default effort with Fast off, so a
+// reply only keeps the session's settings when it names them. Ultracode is
+// not forwarded: Camp's replies run without tools.
+func (a *App) claudeResumeSettings(ctx context.Context, s Session, model, effort, speed string) (string, string) {
+	path := findTranscript(Source{Root: s.Root}, s.SessionID)
+	if effort != "" && speed != "" || path == "" {
+		return effort, speed
+	}
+	var current Session
+	claudeTranscriptSettings(ctx, path, false).apply(&current)
+	claudeDesktopSettings(&current, claudeMetadata(filepath.Dir(s.Root))[s.SessionID])
+	if model == "" {
+		model = s.Model
+	}
+	capabilities := capabilitiesFor(s, model)
+	if effort == "" && slices.Contains(capabilities.Efforts, current.Effort) {
+		effort = current.Effort
+	}
+	if speed == "" && current.Speed == "fast" && slices.Contains(capabilities.Speeds, "fast") {
+		speed = "fast"
+	}
+	return effort, speed
 }
 
 // claudeDesktopSettings applies Claude Desktop's per-session settings, which

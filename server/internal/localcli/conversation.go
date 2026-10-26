@@ -284,6 +284,8 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 	}
 	if (planning || inference) && session.Provider == "Claude" {
 		session.SessionID = uuid.NewString()
+	} else if session.Provider == "Claude" && !request.NewSession {
+		request.Effort, request.Speed = a.claudeResumeSettings(ctx, session, request.Model, request.Effort, request.Speed)
 	}
 	command, err := runtimeCommand(session, request.Model, request.Effort, request.Speed)
 	if err != nil {

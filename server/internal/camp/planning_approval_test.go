@@ -261,15 +261,16 @@ func TestPlanningApprovalCloudAssignmentAndPermissionBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	execution := planningExecution(target)
-	in := PlanningApprovalInput{ExpectedRevision: p.Revision, ExpectedVersion: p.ActiveVersion, ExpectedSessionRevision: target.Revision, ExpectedTranscriptRevision: target.TranscriptRevision, Executor: PlannerInput{SessionID: target.ID, Model: "new-executor-model", Speed: "standard", Execution: &execution}, Permissions: assignment.Permissions}
+	in := PlanningApprovalInput{ExpectedRevision: p.Revision, ExpectedVersion: p.ActiveVersion, ExpectedSessionRevision: target.Revision, ExpectedTranscriptRevision: target.TranscriptRevision, Executor: PlannerInput{SessionID: target.ID, Model: "new-executor-model", Execution: &execution}, Permissions: assignment.Permissions}
 	bad := in
 	bad.Permissions = localcli.PermissionSettings{"sandbox": "danger-full-access", "approval": "never"}
 	if _, err = s.PreparePlanningApproval(t.Context(), owner, w.CampID, p.ID, uuid.NewString(), bad); !errors.Is(err, ErrRevision) {
 		t.Fatal("widened workspace permissions", err)
 	}
+	// An untouched executor speed keeps the executor session's tier.
 	approval, err := s.PreparePlanningApproval(t.Context(), owner, w.CampID, p.ID, uuid.NewString(), in)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || approval.Speed != "" {
+		t.Fatal(approval.Speed, err)
 	}
 	approved, err := s.ApprovePlanningExecution(t.Context(), owner, w.CampID, p.ID, approval.ID, uuid.NewString(), PlanningApprovalAction{ExpectedRevision: 1})
 	if err != nil || approved.State != "approved" || approved.ExecutionContext != "" {

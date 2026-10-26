@@ -82,9 +82,9 @@ struct SharedImplementationView: View {
                 SharedImplementationComposer(store: store, history: history, live: live, model: $model, tuning: $tuning).id(history.selected?.id)
             }
             if !history.error.isEmpty { Text(history.error).font(.caption).foregroundStyle(campMuted) }
-        }.onAppear { model = history.selected?.model ?? ""; tuning = ModelTuning(effort: history.selected?.effort ?? "", speed: history.selected?.speed ?? "standard"); openOnlyRun(); watch() }
+        }.onAppear { model = history.selected?.model ?? ""; tuning = ModelTuning(effort: history.selected?.effort ?? "", speed: history.selected?.speed ?? ""); openOnlyRun(); watch() }
             .onDisappear { live.stop() }
-            .onChange(of: history.selected?.id) { _, _ in model = history.selected?.model ?? ""; tuning = ModelTuning(effort: history.selected?.effort ?? "", speed: history.selected?.speed ?? "standard"); tuningByModel = [:] }
+            .onChange(of: history.selected?.id) { _, _ in model = history.selected?.model ?? ""; tuning = ModelTuning(effort: history.selected?.effort ?? "", speed: history.selected?.speed ?? ""); tuningByModel = [:] }
             .onChange(of: history.selectedRequestID) { _, _ in live.stop(); watch() }
             .onChange(of: history.loading) { _, loading in if !loading { openOnlyRun() } }
             .onChange(of: cloud.planningStreamRevision) { _, _ in if let id = live.sessionID { live.invalidate(id) } }

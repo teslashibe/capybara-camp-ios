@@ -99,9 +99,24 @@ struct ModelOption: Codable, Identifiable, Equatable {
     var defaultEffort: String = ""
     var showInPicker = true
 }
+// Camp's next-reply choice. An empty value sends no override: a resumed session
+// keeps its own setting and a new planning thread uses the profile's default.
 struct ModelTuning: Codable, Equatable {
     var effort = ""
-    var speed = "standard"
+    var speed = ""
+}
+// model-tuning.json. Before version 2 every untouched choice was saved with
+// speed "standard", which turned Fast and Ultra Fast sessions to Standard.
+struct SavedModelTuning: Codable {
+    static let version = 2
+    var version = SavedModelTuning.version
+    var choices: [String: [String: ModelTuning]]
+    static func decode(_ data: Data) -> [String: [String: ModelTuning]]? {
+        let decoder = JSONDecoder()
+        if let saved = try? decoder.decode(SavedModelTuning.self, from: data), saved.version == version { return saved.choices }
+        guard let old = try? decoder.decode([String: [String: ModelTuning]].self, from: data) else { return nil }
+        return old.mapValues { $0.mapValues { var tuning = $0; if tuning.speed == "standard" { tuning.speed = "" }; return tuning } }
+    }
 }
 struct ActivityResult: Codable {
     let activity: [LiveState]
@@ -563,7 +578,7 @@ final class TranscriptWatch {
         if let index = LocalSessionIndex.read(directory: stateDirectory) {
             sessions = index.sessions; sources = index.sources; selectedID = sessions.first?.id
         }
-        if let data = try? Data(contentsOf: stateDirectory.appendingPathComponent("model-tuning.json")), let saved = try? decoder.decode([String: [String: ModelTuning]].self, from: data) { modelTuning = saved }
+        if let data = try? Data(contentsOf: stateDirectory.appendingPathComponent("model-tuning.json")), let saved = SavedModelTuning.decode(data) { modelTuning = saved }
         if let data = try? Data(contentsOf: stateDirectory.appendingPathComponent("models.json")), let saved = try? decoder.decode([String: String].self, from: data) { modelChoices = saved }
         if let data = try? Data(contentsOf: stateDirectory.appendingPathComponent("board.json")), let saved = try? decoder.decode([String: Stage].self, from: data) { stages = saved }
         if let data = try? Data(contentsOf: stateDirectory.appendingPathComponent("recent-filter.json")), let saved = try? decoder.decode(String.self, from: data), ["All types", "Planning", "Codex", "Claude"].contains(saved) { recentType = saved }
@@ -704,10 +719,10 @@ final class TranscriptWatch {
             if current.backend != nil && !references.isEmpty { throw CampError.message(ModelProviders.attachedSessionsRefusal) }
             let caps = self.availableModels(current).first { $0.id == planner.model }
             if let caps {
-                guard (planner.tuning.effort.isEmpty || caps.efforts.contains(planner.tuning.effort)), caps.speeds.contains(planner.tuning.speed) else {
+                guard (planner.tuning.effort.isEmpty || caps.efforts.contains(planner.tuning.effort)), planner.tuning.speed.isEmpty || caps.speeds.contains(planner.tuning.speed) else {
                     throw CampError.message("The selected planner settings are no longer supported")
                 }
-            } else if !planner.tuning.effort.isEmpty || planner.tuning.speed != "standard" {
+            } else if !planner.tuning.effort.isEmpty || !planner.tuning.speed.isEmpty {
                 throw CampError.message("Refresh the planner model's available settings before starting")
             }
             try self.mentions.record(references)
@@ -878,14 +893,14 @@ final class TranscriptWatch {
         guard conversation(s) == nil else { return }
         let caps = capabilities(s)
         if let effort, !effort.isEmpty, !caps.efforts.contains(effort) { return }
-        if let speed, !caps.speeds.contains(speed) { return }
+        if let speed, !speed.isEmpty, !caps.speeds.contains(speed) { return }
         var choice = tuning(s)
         if let effort { choice.effort = effort }
         if let speed { choice.speed = speed }
         modelTuning[s.id, default: [:]][effectiveModel(s)] = choice
         do {
             let url = stateDirectory.appendingPathComponent("model-tuning.json")
-            try JSONEncoder().encode(modelTuning).write(to: url, options: .atomic)
+            try JSONEncoder().encode(SavedModelTuning(choices: modelTuning)).write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         } catch { banner = "Could not save model settings: " + error.localizedDescription }
     }
@@ -2279,7 +2294,11 @@ struct ModelSettingsMenu: View {
         if let reported { return reported.effort.map(Self.effortName) ?? "Not reported" }
         return choice.effort.isEmpty ? inheritedTitle(inheritedEffort) : Self.effortName(choice.effort)
     }
-    var speedTitle: String { reported.map { $0.speed.map(Self.speedName) ?? "Speed not reported" } ?? Self.speedName(choice.speed) }
+    private var inheritedSpeed: String? { sessionSettings?.speed.flatMap { $0.isEmpty ? nil : Self.speedName($0) } }
+    var speedTitle: String {
+        if let reported { return reported.speed.map(Self.speedName) ?? "Speed not reported" }
+        return choice.speed.isEmpty ? inheritedTitle(inheritedSpeed) : Self.speedName(choice.speed)
+    }
     // A provider profile's catalog names its models; show that name, not the ID.
     private func modelName(_ id: String) -> String { backend == nil ? id : models.first { $0.id == id }?.label ?? id }
     var displayedModel: String {
@@ -2338,7 +2357,7 @@ struct ModelSettingsMenu: View {
                 }
             }
             if showsSpeed {
-                Menu("Speed · \(Self.speedName(choice.speed))") {
+                Menu("Speed · \(choice.speed.isEmpty ? inheritedTitle(inheritedSpeed) : Self.speedName(choice.speed))") {
                     speedOptions
                 }
             }
@@ -2381,7 +2400,8 @@ struct ModelSettingsMenu: View {
         return result
     }
     var speedEntries: [CampMenuEntry] {
-        var result = [CampMenuEntry(title: "Faster modes can use more allowance or credits")]
+        var result = [CampMenuEntry(title: "Faster modes can use more allowance or credits"),
+            CampMenuEntry(title: inheritedEntry(inheritedSpeed), checked: choice.speed.isEmpty, action: { tune(nil, "") })]
         result += caps.speeds.map { speed in
             CampMenuEntry(title: Self.speedName(speed), checked: choice.speed == speed, action: { tune(nil, speed) })
         }

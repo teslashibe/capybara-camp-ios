@@ -219,10 +219,8 @@ func (s *Store) requestAccess(ctx context.Context, tx pgx.Tx, r Request) (Sessio
 
 func (s *Store) CreateRequest(ctx context.Context, a auth.Actor, campID, sessionID, key string, input RequestInput) (Request, error) {
 	input.Prompt = strings.TrimSpace(input.Prompt)
-	if input.Speed == "" {
-		input.Speed = "standard"
-	}
-	if len(input.Prompt) == 0 || len(input.Prompt) > 65536 || len(input.Model) > 200 || len(input.Sources) > 20 || !oneOf(input.Effort, "", "low", "medium", "high", "xhigh", "max", "ultra") || !oneOf(input.Speed, "standard", "fast", "ultrafast") {
+	// An empty effort or speed keeps the session's own setting.
+	if len(input.Prompt) == 0 || len(input.Prompt) > 65536 || len(input.Model) > 200 || len(input.Sources) > 20 || !oneOf(input.Effort, "", "low", "medium", "high", "xhigh", "max", "ultra") || !oneOf(input.Speed, "", "standard", "fast", "ultrafast") {
 		return Request{}, ErrInput
 	}
 	tx, err := s.pool.Begin(ctx)

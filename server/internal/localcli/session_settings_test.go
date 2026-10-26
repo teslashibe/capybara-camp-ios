@@ -387,6 +387,38 @@ func TestClaudeDesktopSettingsComeBeforeTheTranscript(t *testing.T) {
 	}
 }
 
+func TestClaudeReplyKeepsTheSessionsEffortAndFast(t *testing.T) {
+	a := fixture(t)
+	root := filepath.Join(a.Config.Home, ".claude")
+	fast := strings.Replace(claudeReply(`"effort":"xhigh",`), `"usage":{"speed":"standard"}`, `"usage":{"speed":"fast"}`, 1)
+	write(t, filepath.Join(root, "projects/p/one.jsonl"), claudeMarker("ultra_effort_enter", false)+"\n"+fast+"\n")
+	s := Session{Provider: "Claude", Root: root, SessionID: "one", Model: "claude-opus-5-5"}
+	for _, test := range []struct{ model, effort, speed, wantEffort, wantSpeed string }{
+		{"", "", "", "xhigh", "fast"},
+		{"", "low", "standard", "low", "standard"},
+		{"", "", "standard", "xhigh", "standard"},
+		// A chosen model without the session's effort or Fast leaves them to Claude.
+		{"claude-opus-4-6", "", "", "", ""},
+		{"claude-haiku-5-5", "", "", "xhigh", ""},
+	} {
+		effort, speed := a.claudeResumeSettings(context.Background(), s, test.model, test.effort, test.speed)
+		if effort != test.wantEffort || speed != test.wantSpeed {
+			t.Fatal(test, effort, speed)
+		}
+		if _, err := runtimeCommand(s, test.model, effort, speed); err != nil {
+			t.Fatal(test, err)
+		}
+	}
+	write(t, filepath.Join(a.Config.Home, "Library/Application Support/Claude/claude-code-sessions/a/b/local_one.json"), `{"cliSessionId":"one","lastActivityAt":1,"effort":"max"}`)
+	if effort, _ := a.claudeResumeSettings(context.Background(), s, "", "", ""); effort != "max" {
+		t.Fatal("Desktop's effort did not win", effort)
+	}
+	s.SessionID = "missing"
+	if effort, speed := a.claudeResumeSettings(context.Background(), s, "", "", ""); effort != "" || speed != "" {
+		t.Fatal(effort, speed)
+	}
+}
+
 func TestImportCacheFromAnOlderReaderIsReadAgain(t *testing.T) {
 	a := fixture(t)
 	root := filepath.Join(a.Config.Home, ".claude")

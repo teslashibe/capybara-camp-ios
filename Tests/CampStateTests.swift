@@ -126,6 +126,7 @@ private struct NoPromotionWork: CampPublishingTransport {
         let header = ModelMenu(store: cards, session: claude, expanded: true).settings
         precondition(header.effortTitle == "Max · same as session" && header.displayedModel == "claude-opus-5-5 · same as session")
         precondition(header.effortEntries[1].title == "Same as session · Max" && header.effortEntries[1].checked)
+        precondition(header.speedTitle == "Fast · same as session" && header.speedEntries[1].title == "Same as session · Fast" && header.speedEntries[1].checked)
         cards.modelTuning[claude.id] = [claude.model: ModelTuning(effort: "low", speed: "standard")]
         let picked = ModelMenu(store: cards, session: claude).settings
         precondition(picked.effortTitle == "Low" && picked.cardText == "Max effort · Fast", "A next-reply choice changes the header, not the card")
@@ -167,16 +168,29 @@ private struct NoPromotionWork: CampPublishingTransport {
         store.selectModel(a, "sol"); store.tune(a, effort: "ultra", speed: "ultrafast")
         precondition(store.tuning(a) == ModelTuning(effort: "ultra", speed: "ultrafast"))
         store.selectModel(a, "luna")
-        precondition(store.tuning(a).speed == "standard")
+        precondition(store.tuning(a).speed.isEmpty, "An untouched speed follows the session")
         store.tune(a, effort: "max", speed: "fast")
         store.selectModel(a, "sol")
         precondition(store.tuning(a).speed == "ultrafast")
+        store.tune(a, speed: "")
+        precondition(store.tuning(a) == ModelTuning(effort: "ultra"))
+        store.tune(a, speed: "ultrafast")
         let restarted = CampStore(stateDirectory: root)
         precondition(restarted.tuning(a) == store.tuning(a))
         store.selectModel(a, "luna"); store.tune(a, speed: "ultrafast")
         precondition(store.tuning(a).speed == "fast")
         let tuningPermissions = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent("model-tuning.json").path)
         precondition(tuningPermissions[.posixPermissions] as? Int == 0o600)
+        // Saved choices from before speed could follow the session held "standard"
+        // for every untouched choice. They now follow the session; explicit picks
+        // saved since then stay.
+        let migrated = root.appendingPathComponent("migrated")
+        try FileManager.default.createDirectory(at: migrated, withIntermediateDirectories: true)
+        try Data(#"{"codex-a":{"sol":{"effort":"high","speed":"standard"},"luna":{"effort":"low","speed":"fast"}}}"#.utf8).write(to: migrated.appendingPathComponent("model-tuning.json"))
+        let upgraded = CampStore(stateDirectory: migrated)
+        precondition(upgraded.modelTuning[a.id] == ["sol": ModelTuning(effort: "high"), "luna": ModelTuning(effort: "low", speed: "fast")])
+        upgraded.modelCatalogs = store.modelCatalogs; upgraded.selectModel(a, "sol"); upgraded.tune(a, speed: "standard")
+        precondition(CampStore(stateDirectory: migrated).modelTuning[a.id]?["sol"] == ModelTuning(effort: "high", speed: "standard"), "An explicit Standard was migrated away")
         store.selectedID = a.id; store.conversations[a.id] = LocalConversation(session: a, history: [], prompt: "fixture")
         store.draft = "First queued prompt"; store.enqueueDraft()
         store.draft = "Second queued prompt"; store.enqueueDraft()

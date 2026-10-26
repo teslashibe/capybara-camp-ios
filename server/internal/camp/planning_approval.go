@@ -223,7 +223,7 @@ func emitPlanningApproval(ctx context.Context, tx pgx.Tx, a auth.Actor, v Planni
 }
 func (s *Store) PreparePlanningApproval(ctx context.Context, a auth.Actor, campID, planID, key string, in PlanningApprovalInput) (PlanningApproval, error) {
 	var out PlanningApproval
-	if in.ExpectedRevision < 1 || in.ExpectedVersion < 1 || in.ExpectedSessionRevision < 1 || in.ExpectedTranscriptRevision < 0 || in.Executor.Execution == nil || !in.Executor.Execution.valid() || strings.TrimSpace(in.Executor.Model) == "" || len(in.Executor.Model) > 200 || !oneOf(in.Executor.Effort, "", "low", "medium", "high", "xhigh", "max", "ultra") || !oneOf(in.Executor.Speed, "standard", "fast", "ultrafast") {
+	if in.ExpectedRevision < 1 || in.ExpectedVersion < 1 || in.ExpectedSessionRevision < 1 || in.ExpectedTranscriptRevision < 0 || in.Executor.Execution == nil || !in.Executor.Execution.valid() || strings.TrimSpace(in.Executor.Model) == "" || len(in.Executor.Model) > 200 || !oneOf(in.Executor.Effort, "", "low", "medium", "high", "xhigh", "max", "ultra") || !oneOf(in.Executor.Speed, "", "standard", "fast", "ultrafast") {
 		return out, ErrInput
 	}
 	tx, err := s.pool.Begin(ctx)

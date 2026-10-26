@@ -300,7 +300,7 @@ struct CampPlanningState: Codable, Sendable {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 65536,
               !model.isEmpty, model.utf8.count <= 200,
               ["", "low", "medium", "high", "xhigh", "max", "ultra"].contains(tuning.effort),
-              ["standard", "fast", "ultrafast"].contains(tuning.speed), run.provider != "Claude" || tuning.speed != "ultrafast",
+              ["", "standard", "fast", "ultrafast"].contains(tuning.speed), run.provider != "Claude" || tuning.speed != "ultrafast",
               sources.count + plan.version.sources.count <= 20,
               sources.allSatisfy({ visibleSessions.contains($0.sessionId) && sourceGrants[$0.sessionId] == $0.permissionRevision }),
               Set((sources + plan.version.sources).map(\.sessionId)).count == sources.count + plan.version.sources.count else {
