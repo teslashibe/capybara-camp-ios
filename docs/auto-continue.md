@@ -218,8 +218,10 @@ the end of the chat. A prompt Camp wrote ("Answer my last message", "Continue
 where you stopped") is labelled Camp in the chat and "Sent by Camp to
 continue" in the queue.
 
-Each move adds an info notice, "Continued on .codex-pipeline", with the divider
-text as its detail. A successful move never sends the card to Needs you.
+Each move adds a quiet info notice, "Continued on .codex-pipeline", with the
+limit as its detail ("Weekly limit on .codex until Oct 28, 5:53 PM"). It
+arrives already read, with no toast or desktop notice. A successful move never
+sends the card to Needs you.
 
 When the session's own profile is already blocked at send time, the prompt
 waits as `moving` while Camp moves the session, and then goes out unchanged

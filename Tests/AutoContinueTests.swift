@@ -232,6 +232,7 @@ import Foundation
         precondition(!store.notifications.entries.contains { $0.sessionID == old })
         let info = store.notifications.entries.first { $0.kind == "info" }
         precondition(info?.sessionID == lab.bID && info?.summary == "Continued on .codex-pipeline" && info?.detail == AutoContinue.limitText(move))
+        precondition(info?.read == true && info?.hiddenBody == "Open Capybara Camp to see the session" && info?.openLabel == "Open session", "A move notice must stay quiet")
         precondition(!store.notifications.entries.contains { $0.kind == "attention" }, "A successful move asked for attention")
         // The continuation goes first and the rest of the queue follows the session.
         precondition(store.queuedPrompts.map(\.sessionID) == [lab.bID, lab.bID] && store.queuedPrompts.last?.id == "later")
@@ -303,6 +304,9 @@ import Foundation
         precondition(SessionCard(store: store, session: lab.session).statusLine == store.autoContinue.waitingCardText(soon) && store.autoContinue.waitingCardText(soon).hasPrefix("Every account at its limit · Resumes "))
         let notice = store.notifications.entries.first { $0.kind == "attention" }
         precondition(notice?.summary == "Every Codex account is at its limit" && notice?.detail == store.autoContinue.resumeText(soon), "The notice doesn't say why the card needs you")
+        precondition(notice?.hiddenBody == "Open Capybara Camp to review it" && notice?.read == false)
+        // The sidebar names only the providers this Mac has profiles for.
+        precondition(store.localHealth.detail == "Live updates from Codex")
         precondition(store.queued(lab.session).map(\.text) == ["Answer my last message"] && store.queued(lab.session)[0].state == "waiting" && store.queuePaused)
         precondition(store.notifications.entries.contains { $0.kind == "attention" && $0.sessionID == lab.session.id })
         // Nothing resumes before a reset; once the first one passes the queue runs by itself.

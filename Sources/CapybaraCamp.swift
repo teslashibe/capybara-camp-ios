@@ -148,7 +148,7 @@ struct Message: Codable, Identifiable, Equatable, Sendable {
         guard role == "assistant" else { return nil }
         var parts: [String] = []
         if let model, !model.isEmpty, model.utf8.count <= 200, !model.contains(where: { $0.isNewline || $0.asciiValue == 0 }) { parts.append(model) }
-        if let effort, ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].contains(effort) { parts.append(ModelMenu.effortName(effort) + " effort") }
+        if let effort, ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].contains(effort) { parts.append(ModelSettingsMenu.effortText(effort)) }
         if let speed, ["standard", "fast", "ultrafast"].contains(speed) { parts.append(ModelMenu.speedName(speed)) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -477,6 +477,7 @@ final class TranscriptWatch {
     @Published var revealSubagents = false
     // The card being dragged, so columns can say whether they take it before the drop.
     var draggedCard: CampSession?
+    private var cardDragWatch: Task<Void, Never>?
     private var childrenRequestID = UUID()
     private var childrenTask:Task<Void,Never>?
     private var observing = false
@@ -875,9 +876,11 @@ final class TranscriptWatch {
         let problems = [importError, activityError].filter { !$0.isEmpty }.joined(separator: " · ")
         if !problems.isEmpty { return LocalSyncHealth(state: .problem, title: "Local sync needs attention", detail: problems) }
         if feedPhase == .reconnecting && !fallbackScanning { return LocalSyncHealth(state: .paused, title: "Live updates paused", detail: "Reconnecting to your session folders") }
-        if importing { return LocalSyncHealth(state: .syncing, title: "Syncing local sessions", detail: "Reading your Codex and Claude folders") }
+        // Name only the providers this Mac has profiles for.
+        let providers = ["Codex", "Claude"].filter { provider in sources.contains { $0.provider == provider } }.joined(separator: " and ")
+        if importing { return LocalSyncHealth(state: .syncing, title: "Syncing local sessions", detail: providers.isEmpty ? "Reading your session folders" : "Reading your \(providers) folders") }
         if feedCatchUp == .wake { return LocalSyncHealth(state: .syncing, title: "Syncing local sessions", detail: "Catching up after sleep") }
-        return LocalSyncHealth(state: .ok, title: "Local on this Mac", detail: "Live updates from Codex and Claude")
+        return LocalSyncHealth(state: .ok, title: "Local on this Mac", detail: providers.isEmpty ? "Live updates from your session folders" : "Live updates from \(providers)")
     }
     // Sidebar filters and search narrow the board, so choosing one shows it.
     func showBoard(source: String? = nil, project: String? = nil) {
@@ -1247,6 +1250,17 @@ final class TranscriptWatch {
     // menus' rules again, since a turn may have started mid-drag, and text
     // dragged in from elsewhere does nothing.
     static let cardDragPrefix = "capybara-camp-card:"
+    // SwiftUI reports no cancelled drag, so the card is forgotten once the
+    // mouse button comes up; a drop reads its own payload.
+    func beginCardDrag(_ session: CampSession) {
+        draggedCard = session
+        cardDragWatch?.cancel()
+        cardDragWatch = Task { [weak self] in
+            repeat { try? await Task.sleep(for: .milliseconds(150)) } while !Task.isCancelled && NSEvent.pressedMouseButtons & 1 != 0
+            guard !Task.isCancelled else { return }
+            self?.draggedCard = nil
+        }
+    }
     @discardableResult func dropCard(_ payload: String, on stage: Stage) -> Bool {
         draggedCard = nil
         guard payload.hasPrefix(Self.cardDragPrefix) else { return false }
@@ -2151,10 +2165,6 @@ struct BoardColumn: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack { Circle().fill(stage.color).frame(width: 7, height: 7); Text(stage.rawValue).font(.system(size: 12, weight: .semibold)); Text(items.count.formatted()).font(.system(size: 10)).foregroundStyle(campMuted); Spacer() }.padding(.horizontal, 4)
-            if case .blocked(let reason) = drop {
-                Label(reason, systemImage: "lock").font(.system(size: 11)).foregroundStyle(campMuted)
-                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
-            }
             ScrollView {
                 LazyVStack(spacing: 10) {
                     ForEach(items.prefix(count)) { s in
@@ -2167,6 +2177,14 @@ struct BoardColumn: View {
                 }.padding(2)
             }
         }.padding(12).frame(width: 245).frame(maxHeight: .infinity)
+            // Over the cards, so they don't shift while a drag is over the column.
+            .overlay(alignment: .top) {
+                if case .blocked(let reason) = drop {
+                    Label(reason, systemImage: "lock").font(.system(size: 11)).foregroundStyle(campMuted)
+                        .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(campCream, in: RoundedRectangle(cornerRadius: 8)).padding(.horizontal, 10).padding(.top, 38).allowsHitTesting(false)
+                }
+            }
             .background(drop == .accepted ? stage.color.opacity(0.14) : Color(hex: 0xEEEDE5).opacity(0.75)).clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay { if drop == .accepted { RoundedRectangle(cornerRadius: 14).strokeBorder(stage.color.opacity(0.8), lineWidth: 1.5).allowsHitTesting(false) } }
             .onDrop(of: [.plainText], delegate: BoardColumnDrop(store: store, stage: stage, drop: $drop))
@@ -2711,7 +2729,7 @@ struct ModelSettingsMenu: View {
     // Unknown and unchosen values are left out, and so is Standard speed.
     static func settingsText(effort: String, speed: String, ultracode: Bool = false) -> String {
         var parts = ultracode ? ["Ultracode"] : []
-        if !effort.isEmpty { parts.append(effortName(effort) + " effort") }
+        if !effort.isEmpty { parts.append(effortText(effort)) }
         if speed == "fast" || speed == "ultrafast" { parts.append(speedName(speed)) }
         return parts.joined(separator: " · ")
     }
@@ -2724,9 +2742,10 @@ struct ModelSettingsMenu: View {
         guard let effort = sessionSettings?.effort, !effort.isEmpty else { return nil }
         return (sessionSettings?.ultracode == true ? "Ultracode · " : "") + Self.effortName(effort)
     }
+    // Short enough for the narrow Effort and Speed fields: "Session · High".
     private func inheritedTitle(_ value: String?) -> String {
         guard sessionSettings != nil else { return "Default" }
-        return value.map { "\($0) · same as session" } ?? "Same as session"
+        return value.map { "Session · \($0)" } ?? "Same as session"
     }
     private func inheritedEntry(_ value: String?) -> String {
         guard sessionSettings != nil else { return "Default" }
@@ -2744,17 +2763,20 @@ struct ModelSettingsMenu: View {
     // A provider profile's catalog names its models; show that name, not the ID.
     private func modelName(_ id: String) -> String { backend == nil ? id : models.first { $0.id == id }?.label ?? id }
     var displayedModel: String {
-        guard reported == nil else { return reported?.model ?? "Model not reported" }
+        guard reported == nil else { return reported?.model ?? Self.unknownModel }
         guard inheritsModel, let sessionSettings else { return modelName(modelLabel) }
         return inheritedTitle(sessionSettings.model.map(modelName))
     }
     var cardModel: String {
         guard let sessionSettings else { return displayedModel }
-        return sessionSettings.model.map(modelName) ?? "Model not recorded"
+        return sessionSettings.model.map(modelName) ?? Self.unknownModel
     }
+    static let unknownModel = "Model not recorded"
     static func effortName(_ value: String) -> String {
         switch value { case "": return "Default"; case "xhigh": return "Extra high"; default: return value.capitalized }
     }
+    // A card or reply line: "High effort", or "No reasoning" for a model's none level.
+    static func effortText(_ value: String) -> String { value == "none" ? "No reasoning" : effortName(value) + " effort" }
     static func speedName(_ value: String) -> String { value == "ultrafast" ? "Ultra Fast" : value.capitalized }
     var body: some View {
         if expanded {
@@ -2875,7 +2897,7 @@ struct ModelSettingsMenu: View {
     private var modelLabelView: some View {
         HStack(spacing: 5) {
             if !planningRow { ProviderMark(provider: provider, size: 13, muted: true) }
-            Text(cardModel).font(.system(size: 10)).foregroundStyle(campInk).lineLimit(1)
+            Text(cardModel).font(.system(size: 10)).foregroundStyle(cardModel == Self.unknownModel ? campMuted : campInk).lineLimit(1)
         }.frame(minHeight: 24)
     }
 }

@@ -204,7 +204,7 @@ private struct CampCardDrag: ViewModifier {
     func body(content: Content) -> some View {
         if store.canChooseStage(session) {
             content.onDrag {
-                store.draggedCard = session
+                store.beginCardDrag(session)
                 return NSItemProvider(object: (CampStore.cardDragPrefix + session.id) as NSString)
             } preview: {
                 VStack(alignment: .leading, spacing: 6) {
@@ -228,6 +228,8 @@ struct CampCardProvider: View {
     }
 }
 
+// A pointer shortcut on a card. The card itself is the keyboard and
+// VoiceOver Open button, so this one takes no focus.
 struct CampCardOpenAction: View {
     let title: String
     let action: () -> Void
@@ -235,7 +237,7 @@ struct CampCardOpenAction: View {
         Button(action: action) {
             HStack(spacing: 4) { Text(title); Image(systemName: "chevron.right").font(.system(size: 8)) }
                 .frame(minHeight: 28).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).focusable(false)
     }
 }
 

@@ -198,7 +198,7 @@ final class FakeEventSource: FileEventSource, @unchecked Sendable {
         // This test binary has no bundled helper for Claude's live status.
         try await eventually("activity call did not finish") { !store.activityError.isEmpty }
         store.activityError = ""
-        precondition(store.localHealth == LocalSyncHealth(state: .ok, title: "Local on this Mac", detail: "Live updates from Codex and Claude"))
+        precondition(store.localHealth == LocalSyncHealth(state: .ok, title: "Local on this Mac", detail: "Live updates from Claude"), "The sidebar named a provider without profiles")
         try await Task.sleep(for: .milliseconds(300))
         let written = root + "/projects/p/written.jsonl"
         FileManager.default.createFile(atPath: written, contents: Data("{}\n".utf8))

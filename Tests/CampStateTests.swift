@@ -164,9 +164,10 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(blankCard.cardText.isEmpty && blankCard.cardModel == "Model not recorded", "An unknown setting is left out, never shown as Default")
         precondition(ModelMenu(store: settingsCards, session: unknown, expanded: true).settings.effortTitle == "Same as session")
         let header = ModelMenu(store: settingsCards, session: claude, expanded: true).settings
-        precondition(header.effortTitle == "Max · same as session" && header.displayedModel == "claude-opus-5-5 · same as session")
+        precondition(header.effortTitle == "Session · Max" && header.displayedModel == "Session · claude-opus-5-5")
         precondition(header.effortEntries[1].title == "Same as session · Max" && header.effortEntries[1].checked)
-        precondition(header.speedTitle == "Fast · same as session" && header.speedEntries[1].title == "Same as session · Fast" && header.speedEntries[1].checked)
+        precondition(header.speedTitle == "Session · Fast" && header.speedEntries[1].title == "Same as session · Fast" && header.speedEntries[1].checked)
+        precondition(ModelSettingsMenu.settingsText(effort: "none", speed: "") == "No reasoning" && ModelSettingsMenu.settingsText(effort: "high", speed: "fast") == "High effort · Fast")
         settingsCards.modelTuning[claude.id] = [claude.model: ModelTuning(effort: "low", speed: "standard")]
         let picked = ModelMenu(store: settingsCards, session: claude).settings
         precondition(picked.effortTitle == "Low" && picked.cardText == "Max effort · Fast", "A next-reply choice changes the header, not the card")

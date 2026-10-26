@@ -5,8 +5,11 @@ views, read controls and result links. Local turns, completed five-step plans,
 observed terminal completions and shared request updates feed the same inbox.
 Planning steps and subagent events do not each produce an alert. When a local
 session continues on another account at a usage limit, the inbox gets an info
-notice, such as "Continued on .codex-pipeline", whose detail names the limit;
-it is not an attention item.
+notice, such as "Continued on .codex-pipeline", whose detail names the limit.
+Info notices are quiet: they arrive already read, with no toast, desktop
+notice, sound or badge. An attention notice says why when Camp knows, for
+example "Every Codex account is at its limit" with "Resumes at 2:52 AM", or
+"Couldn't continue on .codex-pipeline" with the helper's message.
 A status check that fails or runs slow is not a finished turn, and neither is
 a Codex orchestrator's gap while its agents work. A turn that ends while status
 is unavailable gets one alert when status returns.
@@ -22,7 +25,10 @@ retains the unread count after the toast closes. Desktop delivery is off until
 the person enables it in Notifications and grants macOS permission. Session
 titles and sounds are independently optional and off by default. Desktop
 payloads contain only the local routing ID, with a generic message unless title
-previews are enabled. The system's Focus and notification settings apply.
+previews are enabled: "Open Capybara Camp to view the result" for a finished
+turn, "to review it" for an attention item, "to review the plan" for a plan.
+The toast's open button reads "Open result", "Open plan" or "Open session"
+to VoiceOver. The system's Focus and notification settings apply.
 The Dock badge follows the unread count when enabled in macOS settings. Closing
 the window keeps the app and its work running; reopening from the Dock restores
 the same store. Quit flushes pending notification writes before stopping local

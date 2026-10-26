@@ -79,6 +79,8 @@ A helper that exits restarts after 0.5 seconds, doubling to 10 seconds, and its 
 | Helper restarting | Live updates paused | Reconnecting to your session folders |
 | Read error | Local sync needs attention | The error, with Retry |
 
+The details name only the providers this Mac has profiles for ("Live updates from Codex"), or "your session folders" when it has none.
+
 Retry sends a full re-read with discovery, or restarts a helper that is waiting to reconnect.
 
 ## What still polls

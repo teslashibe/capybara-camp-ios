@@ -110,12 +110,13 @@ transcript alone is not evidence that it is currently running.
 
 Cards show the settings each session runs with: the provider's reported values
 while a turn runs, otherwise the values Camp last read from the session, such as
-"Max effort · Fast" or "Ultracode · Extra high effort". Camp leaves out settings
-it could not read and does not show Standard speed.
+"Max effort · Fast" or "Ultracode · Extra high effort" ("No reasoning" for a
+model's none level). Camp leaves out settings it could not read and does not
+show Standard speed; an unknown model reads "Model not recorded" in muted text.
 
 Model, effort and supported speed controls apply to the next Camp turn. An
 untouched control keeps the session's own setting and names it, for example
-"Max · same as session". Camp only sends the settings you pick, except that a
+"Session · Max"; its menu entry reads "Same as session · Max". Camp only sends the settings you pick, except that a
 Claude reply names the session's last effort, and Fast when the session last ran
 Fast, because Claude Code resumes at its settings default. Camp replies do not
 use Ultracode.

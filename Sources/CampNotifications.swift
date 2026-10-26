@@ -15,13 +15,21 @@ struct CampNotice: Codable, Equatable, Identifiable, Sendable {
     var messageID: String?
     var cloudID: String?
     var cloudPlanID: String?
-    // An info notice's own heading and detail line.
+    // A notice's own heading and detail line: an info notice's update, or why
+    // a card needs attention.
     var note: String?
     var detail: String?
     var summary: String {
         switch kind { case "plan": return "Plan ready to review"; case "attention": return note ?? "Task needs attention"; case "info": return note ?? "Session update"; default: return "Task finished" }
     }
     static let kinds = ["finished", "attention", "plan", "info"]
+    // The desktop notice's body when titles are hidden, and the toast's open action.
+    var hiddenBody: String {
+        switch kind { case "attention": return "Open Capybara Camp to review it"; case "plan": return "Open Capybara Camp to review the plan"; case "info": return "Open Capybara Camp to see the session"; default: return "Open Capybara Camp to view the result" }
+    }
+    var openLabel: String {
+        switch kind { case "finished": return "Open result"; case "plan": return "Open plan"; default: return "Open session" }
+    }
 }
 
 struct NotificationOpenProblem: Equatable {
@@ -89,7 +97,7 @@ extension NoticeDelivery { func updateBadge(_ count: Int) async {} }
         guard available else { throw CampError.message("Desktop notifications require the Mac app") }
         let content = UNMutableNotificationContent()
         content.title = notice.summary
-        content.body = titles ? notice.title : "Open Capybara Camp to view the result"
+        content.body = titles ? notice.title : notice.hiddenBody
         content.userInfo = ["noticeID": notice.id]
         content.threadIdentifier = PublishMessage.hash(Data(((notice.scope?.key ?? "local") + ":" + notice.sessionID).utf8))
         if sound { content.sound = .default }
@@ -235,7 +243,8 @@ extension NoticeDelivery { func updateBadge(_ count: Int) async {} }
         guard !seen.contains(id), CampNotice.kinds.contains(kind), sessionID.utf8.count <= 512 else { return false }
         var next = archive
         remembered(id, in: &next)
-        let notice = CampNotice(id: id, sessionID: sessionID, scope: scope, title: String(title.prefix(200)), kind: kind, created: Date(), planVersion: planVersion, messageID: messageID,
+        // Info notices are quiet: they wait in the inbox already read.
+        let notice = CampNotice(id: id, sessionID: sessionID, scope: scope, title: String(title.prefix(200)), kind: kind, created: Date(), read: kind == "info", planVersion: planVersion, messageID: messageID,
                                 note: note.map { String($0.prefix(300)) }, detail: detail.map { String($0.prefix(300)) })
         next.entries.insert(notice, at: 0)
         let removed = next.entries.dropFirst(1000).map(\.id)
@@ -519,7 +528,7 @@ struct CampNotificationToast: View {
                         .padding(.horizontal, 9).frame(minHeight: 28)
                         .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
                 }.buttonStyle(.plain).campFocusable().focused($focused, equals: .open)
-                    .accessibilityLabel(notices.toastCount > 1 ? "Open notifications" : "Open result")
+                    .accessibilityLabel(notices.toastCount > 1 ? "Open notifications" : notice.openLabel)
                 Button { notices.dismissToast() } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }
                     .buttonStyle(.plain).campFocusable().focused($focused, equals: .dismiss).help("Dismiss notification").accessibilityLabel("Dismiss notification")
             }.font(.system(size: 11)).foregroundStyle(.white)
