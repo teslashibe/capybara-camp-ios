@@ -191,7 +191,9 @@ struct CampOnboardingView: View {
                         Text(setup.step == .ready ? "Open my camp" : setup.step == .project && projectID == "new" ? "Create project" : "Continue")
                         Image(systemName: setup.step == .ready ? "arrow.up.right" : "arrow.right")
                     }.frame(minHeight: 24)
-                }.buttonStyle(.borderedProminent).tint(campGreen).keyboardShortcut(.defaultAction).disabled(!canContinue)
+                }.buttonStyle(.borderedProminent).tint(campGreen)
+                    // Return adds a line in the new project's Repository links instead.
+                    .keyboardShortcut(setup.step == .project && projectID == "new" ? nil : KeyboardShortcut.defaultAction).disabled(!canContinue)
             }
         }.padding(28).frame(width: 650, height: 610).foregroundStyle(campInk).background(campCream)
             .interactiveDismissDisabled(busy)

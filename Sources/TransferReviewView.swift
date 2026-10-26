@@ -18,6 +18,7 @@ struct TransferReviewView: View {
     @State private var previewText = ""
     @State private var confirmNoChanges = false
     @State private var reviewAgain = false
+    @Environment(\.dismiss) private var dismiss
     private var job: TransferReviewJob? { transfer.job?.session.id==session.id ? transfer.job : nil }
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
@@ -82,7 +83,7 @@ struct TransferReviewView: View {
                     Button("Review selected changes") {
                         // Nothing selected leaves every edit on this Mac; make that a choice.
                         if selected.isEmpty && !eligible.isEmpty {confirmNoChanges=true} else {capture(changes)}
-                    }.buttonStyle(.borderedProminent).disabled(transfer.working || busy || !hints.isEmpty)
+                    }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(transfer.working || busy || !hints.isEmpty)
                         .confirmationDialog("Leave all local changes on this Mac?",isPresented:$confirmNoChanges,titleVisibility:.visible) {
                             Button("Continue without changes"){capture(changes)}
                             Button("Cancel",role:.cancel){}
@@ -135,7 +136,7 @@ struct TransferReviewView: View {
     @ViewBuilder private func phase(_ job:TransferReviewJob)->some View {
         switch job.phase {
         case "review":
-            HStack {Button{Task{await transfer.resetReview();back()}}label:{Label("Back",systemImage:"chevron.left")};Spacer();Button("Prepare Cloud"){Task{await transfer.prepare()}}.buttonStyle(.borderedProminent).disabled(busy || transfer.working)}
+            HStack {Button{Task{await transfer.resetReview();back()}}label:{Label("Back",systemImage:"chevron.left")};Spacer();Button("Prepare Cloud"){Task{await transfer.prepare()}}.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy || transfer.working)}
         case "uploading":
             ProgressView("Uploading reviewed changes",value:Double(transfer.uploadedBytes),total:Double(job.payloadBytes))
             cancelButton
@@ -143,7 +144,7 @@ struct TransferReviewView: View {
             ProgressView("Preparing the cloud workspace");cancelButton
         case "ready":
             Text("Cloud is ready · Pause the session on this Mac and check its files").font(.caption)
-            HStack {cancelButton;Spacer();Button("Pause and check"){Task{await transfer.hold()}}.buttonStyle(.borderedProminent).disabled(busy || transfer.working)}
+            HStack {cancelButton;Spacer();Button("Pause and check"){Task{await transfer.hold()}}.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy || transfer.working)}
         case "holding":
             ProgressView("Checking files on this Mac");cancelButton
         case "confirm":
@@ -153,7 +154,7 @@ struct TransferReviewView: View {
                 PermissionFields(provider:local.provider,catalog:catalog,selection:permissions)
                 Toggle("Allow this cloud session to use project tools with these permissions",isOn:$approved)
             }
-            HStack {cancelButton;Spacer();Button("Move to cloud"){Task{await transfer.confirm(permissions:permissions.wrappedValue,approved:job.input.purpose=="implementation" && approved)}}.buttonStyle(.borderedProminent).disabled(transfer.working || job.input.purpose=="implementation" && !approved)}
+            HStack {cancelButton;Spacer();Button("Move to cloud"){Task{await transfer.confirm(permissions:permissions.wrappedValue,approved:job.input.purpose=="implementation" && approved)}}.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(transfer.working || job.input.purpose=="implementation" && !approved)}
         case "committing":
             ProgressView("Confirming the move to cloud");cancelButton
         case "cancelling":ProgressView("Cancelling the transfer")
@@ -162,7 +163,9 @@ struct TransferReviewView: View {
                 Button(transfer.cancelling ? "Cancelling…" : "Cancel and review again"){reviewAgain=true;Task{await transfer.cancel()}}
                     .buttonStyle(.borderedProminent).disabled(transfer.cancelling)
             } else {cancelButton}
-        case "complete":Label("Runs in Cloud",systemImage:"checkmark.circle").foregroundStyle(campGreen)
+        case "complete":
+            Label("Runs in Cloud",systemImage:"checkmark.circle").foregroundStyle(campGreen)
+            HStack {Spacer();Button("Done"){dismiss()}.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)}
         case "cancelled":
             Label("Transfer cancelled · The session stays on this Mac",systemImage:"checkmark")
             Button("Review again",action:startOver).disabled(transfer.working)

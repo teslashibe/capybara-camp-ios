@@ -83,7 +83,7 @@ struct CampProjectsView: View {
     var pending:[CloudOutboxItem] { cloud.pending.filter { $0.path.contains("/projects") || $0.path.hasSuffix("/project") } }
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
-            HStack { Text("Projects").font(.title2);Spacer();Button { dismiss() } label: { Image(systemName:"xmark").frame(width:28,height:28) }.buttonStyle(.plain).help("Close").accessibilityLabel("Close projects").keyboardShortcut(.cancelAction) }
+            HStack { Text("Projects").font(.title2);Spacer();Button { dismiss() } label: { Image(systemName:"xmark").frame(width:28,height:28) }.buttonStyle(.plain).help("Close").accessibilityLabel("Close projects").keyboardShortcut(Self.editing(project,name:name,repositories:repositories,archived:archived) ? nil : KeyboardShortcut.cancelAction) }
             Text("Group client work across repositories, plans and sessions").font(.system(size:12)).foregroundStyle(campMuted)
             CampSegmentedControl(options: [(false, "On this Mac"), (true, "Shared Camp")], selection: $shared).frame(width: 260).disabled(cloud.scope==nil)
                 .onChange(of:shared) { _,_ in reset() }
@@ -126,6 +126,12 @@ struct CampProjectsView: View {
                 Text("Conflicting changes stay pending for review. Reopen the latest project or ticket, then choose the change again.").font(.caption).foregroundStyle(campMuted)
             }
         }.padding(24).frame(width:720).background(campCream)
+    }
+    // Escape reaches the close button even from inside the links editor, so it
+    // only closes the sheet while nothing typed would be lost.
+    static func editing(_ project:CampProject?,name:String,repositories:String,archived:Bool)->Bool {
+        guard let project else { return !name.isEmpty || !repositories.isEmpty }
+        return name != project.name || repositories != project.repositoryURLs.joined(separator:"\n") || archived != project.isArchived
     }
     private func reset() { selected=nil;name="";repositories="";archived=false;error="" }
     private func select(_ value:CampProject) { selected=value.id;name=value.name;repositories=value.repositoryURLs.joined(separator:"\n");archived=value.isArchived;error="" }

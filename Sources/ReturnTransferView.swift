@@ -69,7 +69,7 @@ struct ReturnTransferView: View {
         switch transfer.phase {
         case "none":
             Text("Review the cloud files and history, then choose a profile on this Mac").font(.caption).foregroundStyle(campMuted)
-            Button("Review move") { Task { await transfer.inspect(session) } }.buttonStyle(.borderedProminent).disabled(busy || transfer.working)
+            Button("Review move") { Task { await transfer.inspect(session) } }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy || transfer.working)
         case "inspecting": ProgressView("Reading cloud project changes")
         case "select":
             if let changes = transfer.changes {
@@ -85,7 +85,7 @@ struct ReturnTransferView: View {
                 }
                 Text("Credentials, .env files and provider folders are excluded").font(.caption).foregroundStyle(campMuted)
                 Button("Review selected changes") { Task { await transfer.capture(paths:selected.sorted()) } }
-                    .buttonStyle(.borderedProminent).disabled(busy || transfer.working || selected.count > 256)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy || transfer.working || selected.count > 256)
             }
         case "downloading":
             ProgressView("Downloading files and session history")
@@ -119,7 +119,7 @@ struct ReturnTransferView: View {
                 Button("Prepare This Mac") {
                     guard let source = sources.first(where:{$0.id == sourceID}) else { return }
                     Task { await transfer.prepare(source:source,purpose:implementation ? "implementation" : "planning") }
-                }.buttonStyle(.borderedProminent).disabled(busy || transfer.working || !sources.contains(where:{$0.id == sourceID}))
+                }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy || transfer.working || !sources.contains(where:{$0.id == sourceID}))
             }
         case "checkout": ProgressView("Preparing the local checkout")
         case "installing", "installed": ProgressView("Restoring reviewed files and session history")
@@ -135,7 +135,7 @@ struct ReturnTransferView: View {
                 Toggle("Allow this local session to use project tools with these permissions",isOn:$executionApproved)
             }
             Button("Move to This Mac") { Task { await transfer.confirm(contextApproved:contextApproved,executionApproved:executionApproved,permissions:permissions) } }
-                .buttonStyle(.borderedProminent).disabled(transfer.working || !contextApproved || transfer.handoff?.destination.target.purpose == "implementation" && !executionApproved)
+                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(transfer.working || !contextApproved || transfer.handoff?.destination.target.purpose == "implementation" && !executionApproved)
         case "committing": ProgressView("Confirming the move to this Mac")
         case "cancelling": ProgressView("Cancelling the transfer")
         case "cancelled":

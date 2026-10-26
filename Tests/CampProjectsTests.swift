@@ -47,6 +47,13 @@ import Foundation
         }
         let old=try CampWire.decoder().decode(CampProject.self,from:Data("{\"id\":\"legacy\",\"name\":\"Existing\"}".utf8))
         precondition(old.version==1 && !old.isArchived && !old.isInbox)
+        // Escape closes Projects only while nothing typed would be lost.
+        let saved=restored.projects.byID[project.id]!
+        precondition(!CampProjectsView.editing(nil,name:"",repositories:"",archived:false))
+        precondition(CampProjectsView.editing(nil,name:"New client",repositories:"",archived:false) && CampProjectsView.editing(nil,name:"",repositories:"https://github.com/a/b",archived:false),"Escape would discard a new project")
+        precondition(!CampProjectsView.editing(saved,name:saved.name,repositories:saved.repositoryURLs.joined(separator:"\n"),archived:saved.isArchived),"An unchanged project blocked Escape")
+        precondition(CampProjectsView.editing(saved,name:saved.name,repositories:saved.repositoryURLs.joined(separator:"\n")+"\nhttps://github.com/a/b",archived:saved.isArchived),"Escape would discard edited links")
+        precondition(CampProjectsView.editing(saved,name:"Renamed",repositories:saved.repositoryURLs.joined(separator:"\n"),archived:saved.isArchived) && CampProjectsView.editing(saved,name:saved.name,repositories:saved.repositoryURLs.joined(separator:"\n"),archived:!saved.isArchived))
         store.conversations.removeAll()
         print("PASS: client projects span repositories, preserve running sessions, survive restart/sign-out, and reject stale or invalid edits")
     }

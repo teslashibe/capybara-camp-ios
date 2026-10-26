@@ -211,7 +211,7 @@ struct NewSessionView: View {
                 Text("New session").font(.title2)
                 Spacer()
                 Button { store.cancelNewSession() } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }.buttonStyle(.plain)
-                    .help("Close").accessibilityLabel("Close").keyboardShortcut(.cancelAction)
+                    .help("Close").accessibilityLabel("Close").keyboardShortcut(prompt.isEmpty ? KeyboardShortcut.cancelAction : nil)
             }
             if profiles.isEmpty {
                 Text("New sessions run in Codex, so add a model provider or a Codex profile first").font(.system(size: 12)).foregroundStyle(campMuted)

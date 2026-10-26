@@ -2385,7 +2385,8 @@ struct SourcesView: View {
             HStack {
                 if location == "Local" { Button("Add profile folder") { store.addSource() } }
                 if location == "Models" { AddModelProviderButton(providers: store.modelProviders) }
-                Spacer(); Button("Done") { store.sourceSheet = false }.keyboardShortcut(.defaultAction)
+                // Escape closes; Return stays with the Models forms and headers editor.
+                Spacer(); Button("Done") { store.sourceSheet = false }.keyboardShortcut(.cancelAction)
             }
         }.padding(28).frame(width: 640, height: 640).background(campCream).foregroundStyle(campInk).tint(campGreen)
     }
