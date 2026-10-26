@@ -292,6 +292,11 @@ struct SessionFeedPaths: Equatable, Sendable {
     enum CatchUp: Equatable { case none, refresh, wake }
     static let minimumInterval = Duration.milliseconds(250)
     static let pathLimit = 4096
+    // The helper refuses a request line over 1 MiB and exits.
+    static let byteBudget = 900 * 1024
+    // Each live status read runs `claude agents --json`; churn in the live
+    // registry asks for one at most this often.
+    static let activityInterval = Duration.seconds(1)
 
     private(set) var phase = Phase.stopped { didSet { if phase != oldValue { stateChanged?() } } }
     private(set) var catchUp = CatchUp.none { didSet { if catchUp != oldValue { stateChanged?() } } }
@@ -313,6 +318,8 @@ struct SessionFeedPaths: Equatable, Sendable {
     private var reader: Task<Void, Never>?
     private var restart: Task<Void, Never>?
     private var delay = Duration.milliseconds(500)
+    private var liveSince: ContinuousClock.Instant?
+    private var lastActivity: ContinuousClock.Instant?
     private var reportedUnavailable = false
     private var events: FileEventSource?
     private var codexWatches: [String: CodexStoreWatch] = [:]
@@ -398,7 +405,10 @@ struct SessionFeedPaths: Equatable, Sendable {
                             if let status = frame.status { diff.status = status }
                             if frame.more == true { assembling = diff; continue }
                             assembling = nil
-                            await self?.receive(diff, snapshot: frame.type == "snapshot", token: token)
+                            // A snapshot names its profiles; check its cards here, off the main thread.
+                            let snapshot = frame.type == "snapshot"
+                            let checked = snapshot && SessionFeed.valid(diff.upserts, allowed: Set((diff.status?.sources ?? []).map(\.id)))
+                            await self?.receive(diff, snapshot: snapshot, checked: checked, token: token)
                         }
                         guard buffer.count <= 2 * 1024 * 1024 else { throw CampError.message("The session feed exceeded its frame size") }
                     }
@@ -414,16 +424,19 @@ struct SessionFeedPaths: Equatable, Sendable {
         }
     }
 
-    private func receive(_ diff: SessionFeedDiff, snapshot: Bool, token: UUID) {
+    // Every card belongs to a profile the feed reported and keeps its key shape.
+    nonisolated static func valid(_ upserts: [CampSession], allowed: Set<String>) -> Bool {
+        upserts.allSatisfy { allowed.contains($0.sourceID) && ["Codex", "Claude"].contains($0.provider) && $0.id == $0.sourceID + ":" + $0.sessionID && !$0.isCloud }
+    }
+    private func receive(_ diff: SessionFeedDiff, snapshot: Bool, checked: Bool, token: UUID) {
         guard generation == token else { return }
         let status = diff.status
         let allowed = Set((status?.sources ?? paths.roots.map { CampSource(id: $0.id, provider: $0.provider, root: $0.root, label: "", count: 0) }).map(\.id))
-        guard diff.upserts.allSatisfy({ allowed.contains($0.sourceID) && ["Codex", "Claude"].contains($0.provider) && $0.id == $0.sourceID + ":" + $0.sessionID && !$0.isCloud }),
-              !snapshot || status != nil else {
+        guard checked || Self.valid(diff.upserts, allowed: allowed), !snapshot || status != nil && checked else {
             disconnect(); return
         }
         if snapshot {
-            phase = .live; delay = .milliseconds(500); reportedUnavailable = false
+            phase = .live; liveSince = .now; reportedUnavailable = false
             if let status { watch(status) }
             // Changes between the snapshot read and the watches starting.
             dirtyRescan.formUnion(paths.roots.map(\.id))
@@ -434,9 +447,10 @@ struct SessionFeedPaths: Equatable, Sendable {
             if catchUpSeq == diff.seq { catchUpSeq = nil; catchUp = .none }
             if let status {
                 let previous = Set(paths.roots.map(\.id))
-                watch(status)
-                // A profile found by discovery was read before its watch existed.
-                dirtyRescan.formUnion(paths.roots.map(\.id).filter { !previous.contains($0) })
+                // A profile found by discovery was read before its watch existed,
+                // and a restarted stream drops events the old one had not sent.
+                let restarted = watch(status)
+                dirtyRescan.formUnion(paths.roots.map(\.id).filter { restarted || !previous.contains($0) })
             }
             if !diff.isEmpty { changed?(diff) }
         }
@@ -453,6 +467,9 @@ struct SessionFeedPaths: Equatable, Sendable {
         inFlight = nil; catchUpSeq = nil; sendTask?.cancel(); sendTask = nil
         if catchUp != .none { dirtyCatchUp = false; catchUp = .none }
         let started = phase == .live || phase == .reconnecting
+        // A helper that crashes soon after each snapshot keeps backing off.
+        if let since = liveSince, ContinuousClock.now - since > .seconds(60) { delay = .milliseconds(500) }
+        liveSince = nil
         phase = .reconnecting
         if !started && !reportedUnavailable { reportedUnavailable = true; unavailable?(message) }
         let wait = delay
@@ -470,8 +487,9 @@ struct SessionFeedPaths: Equatable, Sendable {
 
     // MARK: Watches
 
-    private func watch(_ status: SessionFeedStatus) {
+    @discardableResult private func watch(_ status: SessionFeedStatus) -> Bool {
         let next = SessionFeedPaths(sources: status.sources)
+        let restarted = next != paths && events != nil
         if next != paths {
             paths = next
             let token = watchToken
@@ -501,6 +519,7 @@ struct SessionFeedPaths: Equatable, Sendable {
                 Task { @MainActor in self?.apply([.discover], token: token) }
             }
         }
+        return restarted
     }
     private func stopWatches() {
         watchToken = UUID()
@@ -530,13 +549,15 @@ struct SessionFeedPaths: Equatable, Sendable {
     // a helper request.
     private func scheduleNotify() {
         guard notifyTask == nil else { return }
-        notifyTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
+        var wait = Duration.milliseconds(250)
+        if !pendingActivity.isEmpty, let lastActivity { wait = max(wait, lastActivity + Self.activityInterval - .now) }
+        notifyTask = Task { [weak self, wait] in
+            try? await Task.sleep(for: wait)
             guard let self, !Task.isCancelled else { return }
             self.notifyTask = nil
             let activity = self.pendingActivity, children = self.pendingChildren
             self.pendingActivity = []; self.pendingChildren = []
-            if !activity.isEmpty { self.activityDirty?(activity) }
+            if !activity.isEmpty { self.lastActivity = .now; self.activityDirty?(activity) }
             if !children.isEmpty { self.childrenDirty?(children) }
         }
     }
@@ -558,13 +579,15 @@ struct SessionFeedPaths: Equatable, Sendable {
     private func send() {
         guard let input else { return }
         var paths = dirtyPaths.sorted()
-        if paths.count > Self.pathLimit {
+        var bytes = 0
+        let fits = paths.firstIndex { bytes += $0.utf8.count + 3; return bytes > Self.byteBudget }.map { min($0, Self.pathLimit) } ?? min(paths.count, Self.pathLimit)
+        if paths.count > fits {
             // Too many paths for one request: re-read their profiles instead.
-            for path in paths[Self.pathLimit...] {
+            for path in paths[fits...] {
                 if let root = self.paths.roots.first(where: { path.hasPrefix($0.root + "/") }) { dirtyRescan.insert(root.id) }
                 else { dirtyRescan.formUnion(self.paths.roots.map(\.id)) }
             }
-            paths = Array(paths.prefix(Self.pathLimit))
+            paths = Array(paths.prefix(fits))
         }
         seq += 1
         let request: [String: Any] = ["type": "changed", "seq": seq, "paths": paths, "codex": dirtyCodex.subtracting(dirtyRescan).sorted(),

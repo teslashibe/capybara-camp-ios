@@ -157,6 +157,12 @@ final class FakeEventSource: FileEventSource, @unchecked Sendable {
         try await eventually("overflow request missing") { requests(log).count == before + 1 && feed.inFlight == nil }
         let overflow = requests(log).last!
         precondition((overflow["paths"] as? [String])?.count == SessionFeed.pathLimit && overflow["rescan"] as? [String] == ["Claude:" + root])
+        // Long paths stay under the helper's 1 MiB line limit the same way.
+        let long = String(repeating: "x", count: 260)
+        feed.apply(Set((0..<4000).map { .path(root + "/projects/" + long + "/s-\($0).jsonl") }))
+        try await eventually("long-path request missing") { requests(log).count == before + 2 && feed.inFlight == nil }
+        let budget = requests(log).last!, sent = budget["paths"] as? [String] ?? []
+        precondition(sent.reduce(0) { $0 + $1.utf8.count + 3 } <= SessionFeed.byteBudget && sent.count < 4000 && budget["rescan"] as? [String] == ["Claude:" + root], "A request passed the byte budget")
 
         // One request in flight; changes made meanwhile ride the next one.
         feed.stop()
