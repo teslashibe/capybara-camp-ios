@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -178,6 +179,17 @@ func (a *App) sessionMove(ctx context.Context, input io.Reader) (any, error) {
 	receipt, err := plan.run(ctx, in.AttemptID)
 	if err != nil {
 		return nil, err
+	}
+	if provider == "Codex" && in.StripEncrypted {
+		stripped := []string{}
+		for _, file := range receipt.Files {
+			if thread := rolloutThread(filepath.Base(file.Path)); file.Mode == "stripped" && thread != "" && !slices.Contains(stripped, thread) {
+				stripped = append(stripped, thread)
+			}
+		}
+		if err := resetCodexHistory(ctx, to, stripped); err != nil {
+			return nil, err
+		}
 	}
 	if err := locks.fenceMove(fromKey, in.MoveID); err != nil {
 		return nil, err

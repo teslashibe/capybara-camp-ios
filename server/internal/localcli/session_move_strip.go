@@ -3,9 +3,13 @@ package localcli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
+	"net/url"
 	"os"
+	"path/filepath"
 )
 
 // Encrypted history is bound to the account that produced it: Codex replays
@@ -121,4 +125,62 @@ func compareStripped(source, destination, provider string) (contentRelation, err
 	reader.CloseWithError(io.ErrClosedPipe)
 	<-done
 	return relation, err
+}
+
+// resetCodexHistory drops the destination's history projection for threads
+// whose rollout the strip rewrote. Codex projects a rollout from a saved byte
+// offset, and the shorter file would leave it reading from the old offset:
+// the chat would lose the turns after the retry. Without the rows, Codex
+// projects the thread again from its rollout on the next resume. Camp holds
+// Codex's writer locks for these threads while this runs.
+func resetCodexHistory(ctx context.Context, home string, threads []string) error {
+	path := filepath.Join(home, "thread_history_1.sqlite")
+	if len(threads) == 0 || !isFile(path) {
+		return nil
+	}
+	failed := errors.New("Camp couldn't reset Codex's history of the moved session. Try again")
+	u := url.URL{Scheme: "file", Path: path}
+	q := u.Query()
+	q.Set("mode", "rw")
+	q.Add("_pragma", "busy_timeout(5000)")
+	u.RawQuery = q.Encode()
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return failed
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	tables := map[string]bool{}
+	rows, err := db.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type='table'")
+	if err != nil {
+		return failed
+	}
+	for rows.Next() {
+		var name string
+		if rows.Scan(&name) == nil {
+			tables[name] = true
+		}
+	}
+	rows.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return failed
+	}
+	defer tx.Rollback()
+	// The projection state goes last; Codex's own trigger clears its realtime
+	// items with it.
+	for _, table := range []string{"thread_items", "thread_turns", "thread_realtime_items", "thread_history_projection_state"} {
+		if !tables[table] {
+			continue
+		}
+		for _, thread := range threads {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE thread_id=?", thread); err != nil {
+				return failed
+			}
+		}
+	}
+	if tx.Commit() != nil {
+		return failed
+	}
+	return nil
 }

@@ -121,8 +121,8 @@ The helper action `session-move` with `{moveID, attemptID, from, to}`:
 The same thread or session id is kept. Resuming by path does not work for
 either CLI, so the copy is required. Nothing is written to either CLI's
 database: the destination Codex rebuilds its `threads` rows and spawn edges
-when it starts or resumes. Codex thread names live in `session_index.jsonl`
-and do not travel.
+when it starts or resumes. The one exception is the encrypted history retry
+below. Codex thread names live in `session_index.jsonl` and do not travel.
 
 ## Continuing the work
 
@@ -233,6 +233,15 @@ prompt with the same attempt id.
 A Claude record left empty is dropped and its children are linked to its
 parent. A compressed Codex rollout is rewritten as plain JSONL. Work that
 continued on the new account after an earlier strip is never replaced.
+
+Codex projects a rollout into `thread_history_1.sqlite` from a saved byte
+offset, and the stripped rollout is shorter than the one it last read. While
+it still holds Codex's writer locks, the helper deletes the stripped threads'
+rows from the destination's `thread_items`, `thread_turns`,
+`thread_realtime_items` and `thread_history_projection_state` (tables an older
+Codex lacks are skipped), and Codex projects them again from the rollout on
+the next resume. Without this the chat, which reads that projection, lost the
+reply to the retry.
 
 The mechanics are checked against codex 0.163 with a fake endpoint that refuses
 replayed reasoning: the retry continues from the shorter rollout with the
@@ -449,6 +458,8 @@ Errors the app may show:
 - "The session is still being written. Try again when its turn ends"
 - "The session changed while it was being moved. Try again"
 - "Camp couldn't find this session's history in its profile"
+- "Camp couldn't reset Codex's history of the moved session. Try again"
+- "Camp couldn't record the moved session"
 - "Both profiles must be Camp profiles of the same provider. Model provider
   profiles don't take part"
 - "Choose another profile to continue on"

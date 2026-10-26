@@ -231,7 +231,8 @@ func TestRealCodexContinuesAMovedThreadInAnotherHome(t *testing.T) {
 // When the new account refuses the moved thread's encrypted reasoning, the
 // strip retry rewrites the copy and Codex continues from it, without the
 // failed attempt and without any reasoning item, from a rollout shorter than
-// the one it last read.
+// the one it last read. Camp's chat, read from Codex's history projection,
+// keeps every reply after the retry.
 func TestRealCodexContinuesAfterTheEncryptedStripRetry(t *testing.T) {
 	lab := newCodexMoveLab(t)
 	thread := lab.thread(t, "THINK about the word KUMQUAT")
@@ -244,7 +245,8 @@ func TestRealCodexContinuesAfterTheEncryptedStripRetry(t *testing.T) {
 	lab.provider.refuse = true
 	lab.provider.mu.Unlock()
 	before := len(lab.provider.requests())
-	events := lab.run(t, lab.to, thread, "Answer my last message", uuid.NewString())
+	continuation := uuid.NewString()
+	events := lab.run(t, lab.to, thread, "Answer my last message", continuation)
 	if str(events[len(events)-1]["type"]) != "error" || len(eventsOf(events, "limit")) != 0 {
 		t.Fatal("The other account was expected to refuse the encrypted history", events)
 	}
@@ -257,7 +259,7 @@ func TestRealCodexContinuesAfterTheEncryptedStripRetry(t *testing.T) {
 		t.Fatalf("%+v", receipt)
 	}
 	before = len(lab.provider.requests())
-	events = lab.run(t, lab.to, thread, "Answer my last message", uuid.NewString())
+	events = lab.run(t, lab.to, thread, "Answer my last message", continuation)
 	if str(events[len(events)-1]["type"]) != "done" {
 		t.Fatal("The stripped thread did not continue", events)
 	}
@@ -265,5 +267,30 @@ func TestRealCodexContinuesAfterTheEncryptedStripRetry(t *testing.T) {
 	if strings.Contains(history, "gAAAA-account-a") || strings.Contains(history, `"reasoning"`) || strings.Count(history, "Answer my last message") != 1 ||
 		!strings.Contains(history, "KUMQUAT") || !strings.Contains(history, "LIMIT_NOW write the notes") {
 		t.Fatal("Wrong history after the strip", history)
+	}
+	if events := lab.run(t, lab.to, thread, "Second turn please", uuid.NewString()); str(events[len(events)-1]["type"]) != "done" {
+		t.Fatal("The next turn failed", events)
+	}
+	value, err := lab.a.Transcript(lab.ctx, Session{Provider: "Codex", Root: lab.to, CWD: lab.project, SessionID: thread}, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(value)
+	var transcript struct{ Messages []Message }
+	_ = json.Unmarshal(data, &transcript)
+	replies, continued := 0, 0
+	for _, m := range transcript.Messages {
+		if m.Role == "assistant" {
+			replies++
+		}
+		if m.Role == "user" && m.Text == "Answer my last message" {
+			continued++
+			if m.ClientID != continuation {
+				t.Fatal("The retried prompt lost its attempt id", m)
+			}
+		}
+	}
+	if replies != 3 || continued != 1 {
+		t.Fatalf("The chat after the strip retry has %d replies and %d continuations: %+v", replies, continued, transcript.Messages)
 	}
 }
