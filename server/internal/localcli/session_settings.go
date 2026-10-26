@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
@@ -130,30 +131,68 @@ func (r *settingsReader) other() { r.turnStarted = false }
 // Settings records can sit megabytes before the end of a long session.
 const settingsReadLimit = 32 << 20
 
-// reverseLines visits complete lines from the end of path backwards, reading at
-// most limit bytes. Only lines containing one of markers are decoded.
-func reverseLines(ctx context.Context, path string, limit int64, markers [][]byte, visit func(map[string]any) error) error {
+// lineMark is the end of the last whole line a read saw, with a checksum of
+// the bytes before it, so a later read can tell an append from a rewrite.
+type lineMark struct {
+	End int64  `json:"end,omitzero"`
+	Sum uint64 `json:"sum,omitzero"`
+}
+
+const lineMarkSpan = 256
+
+func markAt(f *os.File, end int64) (lineMark, bool) {
+	if end <= 0 {
+		return lineMark{}, end == 0
+	}
+	buffer := make([]byte, min(lineMarkSpan, end))
+	if _, err := f.ReadAt(buffer, end-int64(len(buffer))); err != nil || buffer[len(buffer)-1] != '\n' {
+		return lineMark{}, false
+	}
+	sum := fnv.New64a()
+	_, _ = sum.Write(buffer)
+	return lineMark{end, sum.Sum64()}, true
+}
+
+// reverseLines visits complete lines from the end of path backwards, down to
+// the line where from ends and reading at most limit bytes. Only lines that
+// want accepts are decoded. The returned mark is where a later read of the
+// same growing file starts. A file rewritten before from is an error.
+func reverseLines(ctx context.Context, path string, from lineMark, limit int64, want func([]byte) bool, visit func(map[string]any) error) (lineMark, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return lineMark{}, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return err
+		return lineMark{}, err
 	}
-	position, used := info.Size(), int64(0)
+	start, position, used, end := from.End, info.Size(), int64(0), from.End
+	if start > position {
+		return lineMark{}, errors.New("The file is shorter than the earlier read")
+	}
+	if mark, ok := markAt(f, start); !ok || mark != from {
+		return lineMark{}, errors.New("The file changed before the earlier read's end")
+	}
+	finish := func(err error) (lineMark, error) {
+		mark, ok := markAt(f, end)
+		if !ok {
+			mark = lineMark{}
+		}
+		return mark, stopped(err)
+	}
 	chunk := make([]byte, 64<<10)
 	var carry []byte
-	for position > 0 && used < limit {
+	last := true
+	for position > start && used < limit {
 		if err := ctx.Err(); err != nil {
-			return err
+			return lineMark{}, err
 		}
-		n := min(int64(len(chunk)), position, limit-used)
+		n := min(int64(len(chunk)), position-start, limit-used)
 		position -= n
 		used += n
 		if _, err := f.ReadAt(chunk[:n], position); err != nil && err != io.EOF {
-			return err
+			return lineMark{}, err
 		}
 		data := append(append([]byte{}, chunk[:n]...), carry...)
 		for {
@@ -161,21 +200,24 @@ func reverseLines(ctx context.Context, path string, limit int64, markers [][]byt
 			if index < 0 {
 				break
 			}
-			if err := visitMarked(data[index+1:], markers, visit); err != nil {
-				return stopped(err)
+			if last {
+				end, last = position+int64(index)+1, false
+			}
+			if err := visitWanted(data[index+1:], want, visit); err != nil {
+				return finish(err)
 			}
 			data = data[:index]
 		}
 		carry = data
 	}
-	// The first line is only whole when the read reached the start of the file.
-	if position == 0 {
-		return stopped(visitMarked(carry, markers, visit))
+	// The first line is only whole when the read reached start.
+	if position == start {
+		return finish(visitWanted(carry, want, visit))
 	}
-	return nil
+	return finish(nil)
 }
-func visitMarked(line []byte, markers [][]byte, visit func(map[string]any) error) error {
-	if !slices.ContainsFunc(markers, func(marker []byte) bool { return bytes.Contains(line, marker) }) {
+func visitWanted(line []byte, want func([]byte) bool, visit func(map[string]any) error) error {
+	if len(line) == 0 || !want(line) {
 		return nil
 	}
 	var d map[string]any
@@ -191,19 +233,40 @@ func stopped(err error) error {
 	return err
 }
 
+var (
+	threadSettingsMarker = []byte(`"thread_settings"`)
+	assistantMarker      = []byte(`"assistant"`)
+	ultracodeMarker      = []byte(`ultra_effort_`)
+)
+
 // codexRolloutTier is the newest settings event's service tier: the tier an
 // idle Codex session uses next. A rollout without one has no known tier.
 func codexRolloutTier(ctx context.Context, path string) string {
-	speed := ""
-	_ = reverseLines(ctx, path, settingsReadLimit, [][]byte{[]byte(`"thread_settings"`)}, func(d map[string]any) error {
+	speed, _, _, _ := codexRolloutTierFrom(ctx, path, lineMark{})
+	return speed
+}
+
+// codexRolloutTierFrom reads the lines after from; found is false when they
+// hold no settings event.
+func codexRolloutTierFrom(ctx context.Context, path string, from lineMark) (speed string, found bool, to lineMark, err error) {
+	to, err = reverseLines(ctx, path, from, settingsReadLimit, func(line []byte) bool { return bytes.Contains(line, threadSettingsMarker) }, func(d map[string]any) error {
 		settings, ok := codexThreadSettings(d)
 		if !ok {
 			return nil
 		}
-		speed = settings.Speed
+		speed, found = settings.Speed, true
 		return errStop
 	})
-	return speed
+	return speed, found, to, err
+}
+
+// claudeTranscriptRead is what a backwards read of a transcript, or of the
+// lines appended since an earlier read, found. reply and marked say whether a
+// main-chain reply and an ultracode marker were among those lines.
+type claudeTranscriptRead struct {
+	settings      runtimeSettings
+	reply, marked bool
+	to            lineMark
 }
 
 // claudeTranscriptSettings reads the newest main-chain reply's model, speed and
@@ -211,36 +274,60 @@ func codexRolloutTier(ctx context.Context, path string) string {
 // when markers is set, the newest ultracode marker. Claude Code decides
 // ultracode from the same markers; typed keywords such as ultrathink do not count.
 func claudeTranscriptSettings(ctx context.Context, path string, markers bool) runtimeSettings {
-	var result runtimeSettings
-	found, marked := false, !markers
-	_ = reverseLines(ctx, path, settingsReadLimit, [][]byte{[]byte(`"assistant"`), []byte(`ultra_effort_`)}, func(d map[string]any) error {
+	read, _ := claudeTranscriptFrom(ctx, path, lineMark{}, markers)
+	return read.settings
+}
+
+func claudeTranscriptFrom(ctx context.Context, path string, from lineMark, markers bool) (claudeTranscriptRead, error) {
+	var result claudeTranscriptRead
+	// Once the reply and its effort are known, only marker lines are decoded.
+	want := func(line []byte) bool {
+		return markers && !result.marked && bytes.Contains(line, ultracodeMarker) ||
+			(!result.reply || result.settings.Effort == "") && bytes.Contains(line, assistantMarker)
+	}
+	to, err := reverseLines(ctx, path, from, settingsReadLimit, want, func(d map[string]any) error {
 		if !claudeMainChain(d) {
 			return nil
 		}
 		switch str(d["type"]) {
 		case "attachment":
 			kind := str(object(d["attachment"])["type"])
-			if !marked && (kind == "ultra_effort_enter" || kind == "ultra_effort_exit") {
-				result.Ultracode, marked = kind == "ultra_effort_enter", true
+			if markers && !result.marked && (kind == "ultra_effort_enter" || kind == "ultra_effort_exit") {
+				result.settings.Ultracode, result.marked = kind == "ultra_effort_enter", true
 			}
 		case "assistant":
 			settings := claudeMessageSettings(d)
 			if settings.Model == "" {
 				return nil
 			}
-			if !found {
-				result.Model, result.Speed, found = settings.Model, settings.Speed, true
+			if !result.reply {
+				result.settings.Model, result.settings.Speed, result.reply = settings.Model, settings.Speed, true
 			}
-			if result.Effort == "" {
-				result.Effort = settings.Effort
+			if result.settings.Effort == "" {
+				result.settings.Effort = settings.Effort
 			}
 		}
-		if found && result.Effort != "" && marked {
+		if result.reply && result.settings.Effort != "" && (result.marked || !markers) {
 			return errStop
 		}
 		return nil
 	})
-	return result
+	result.to = to
+	return result, err
+}
+
+// over lays the settings of appended lines over a session read before them:
+// each value the new lines hold replaces the earlier one.
+func (r claudeTranscriptRead) over(s *Session) {
+	if r.reply {
+		s.Model, s.Speed = r.settings.Model, r.settings.Speed
+	}
+	if r.settings.Effort != "" {
+		s.Effort = r.settings.Effort
+	}
+	if r.marked {
+		s.Ultracode = r.settings.Ultracode
+	}
 }
 
 // claudeResumeSettings fills an effort or speed that Camp left to the session.

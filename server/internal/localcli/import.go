@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"unicode"
 
 	_ "modernc.org/sqlite"
@@ -422,24 +423,42 @@ type importCache struct {
 	Claude  map[string]cacheEntry `json:"claude"`
 	Codex   map[string]tierEntry  `json:"codex"`
 }
+
+// Codex and Claude Code only append to a transcript, so a file that grew in
+// place is read on from the last whole line an earlier read saw (Read). A
+// replaced, shorter or rewritten file is read again in full.
 type cacheEntry struct {
 	Signature []int64 `json:"signature"`
 	Session   Session `json:"session"`
 	// The transcript was searched for ultracode markers. Sessions with Claude
 	// Desktop settings skip that search.
 	Markers bool `json:"markers,omitempty"`
+	// Empty until the head (cwd, session id and title) is settled.
+	Read lineMark `json:"read,omitzero"`
 }
 type tierEntry struct {
-	Signature []int64 `json:"signature"`
-	Speed     string  `json:"speed,omitempty"`
+	Signature []int64  `json:"signature"`
+	Speed     string   `json:"speed,omitempty"`
+	Read      lineMark `json:"read,omitzero"`
 }
 
+// fileSignature is a regular file's modification time, size and inode.
 func fileSignature(path string) ([]int64, bool) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, false
 	}
-	return []int64{info.ModTime().UnixNano(), info.Size()}, true
+	signature := []int64{info.ModTime().UnixNano(), info.Size(), 0}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		signature[2] = int64(st.Ino)
+	}
+	return signature, true
+}
+
+// grown reports a file that kept its inode and size at least up to read;
+// reverseLines then checks the bytes before read are unchanged.
+func grown(old, signature []int64, read lineMark) bool {
+	return read.End > 0 && len(old) == 3 && len(signature) == 3 && old[2] == signature[2] && read.End <= signature[1]
 }
 
 // tierCache reads a rollout's tier again only when the file changed. seen
@@ -454,9 +473,23 @@ func (c *tierCache) read(ctx context.Context, path string) string {
 	if !ok || c.saved == nil {
 		return ""
 	}
-	entry, ok := c.saved[path]
+	entry, ok := c.seen[path]
+	if !ok {
+		entry, ok = c.saved[path]
+	}
 	if !ok || !slices.Equal(entry.Signature, signature) {
-		entry = tierEntry{signature, codexRolloutTier(ctx, path)}
+		next, done := tierEntry{Signature: signature}, false
+		if ok && grown(entry.Signature, signature, entry.Read) {
+			speed, found, end, err := codexRolloutTierFrom(ctx, path, entry.Read)
+			if !found {
+				speed = entry.Speed
+			}
+			next.Speed, next.Read, done = speed, end, err == nil
+		}
+		if !done {
+			next.Speed, _, next.Read, _ = codexRolloutTierFrom(ctx, path, lineMark{})
+		}
+		entry = next
 		c.changed = true
 	}
 	if ctx.Err() == nil {
@@ -519,19 +552,33 @@ func claudeSession(ctx context.Context, source Source, path string, index func()
 	if !stat.Mode().IsRegular() {
 		return Session{}, false, nil
 	}
-	sig := []int64{stat.ModTime().UnixNano(), stat.Size()}
+	sig, _ := fileSignature(path)
 	id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	markers := !desktop(id)
-	if old, ok := cache.claude[path]; ok && slices.Equal(old.Signature, sig) && (old.Markers || !markers) {
-		return old.Session, true, nil
+	if old, ok := cache.claude[path]; ok && (old.Markers || !markers) {
+		if slices.Equal(old.Signature, sig) {
+			return old.Session, true, nil
+		}
+		if grown(old.Signature, sig, old.Read) {
+			if read, err := claudeTranscriptFrom(ctx, path, old.Read, old.Markers); err == nil {
+				s := old.Session
+				read.over(&s)
+				s.Updated = float64(stat.ModTime().UnixNano()) / 1e9
+				cache.claude[path] = cacheEntry{sig, s, old.Markers, read.to}
+				cache.changed = true
+				return s, true, nil
+			}
+		}
 	}
 	entry := index()[id]
 	cwd, title := str(entry["projectPath"]), str(entry["summary"])
 	if title == "" {
 		title = str(entry["firstPrompt"])
 	}
-	sidechain := false
-	err = readLinesN(ctx, path, false, 100, func(_ int, d map[string]any) error {
+	// The head is settled once the first user line with a cwd or the 100th
+	// line was read; until then an appended line can still change it.
+	sidechain, settled := false, false
+	err = readLinesN(ctx, path, false, 100, func(line int, d map[string]any) error {
 		if v := str(d["cwd"]); v != "" {
 			cwd = v
 		}
@@ -539,11 +586,13 @@ func claudeSession(ctx context.Context, source Source, path string, index func()
 			id = v
 		}
 		sidechain = sidechain || boolean(d["isSidechain"])
+		settled = line == 99
 		if str(d["type"]) == "user" {
 			if title == "" {
 				title = textBlocks(object(d["message"])["content"])
 			}
 			if cwd != "" {
+				settled = true
 				return errStop
 			}
 		}
@@ -553,8 +602,12 @@ func claudeSession(ctx context.Context, source Source, path string, index func()
 		return Session{}, false, err
 	}
 	s := makeSession(source, id, title, cwd, path, float64(stat.ModTime().UnixNano())/1e9)
-	claudeTranscriptSettings(ctx, path, markers).apply(&s)
-	cache.claude[path] = cacheEntry{sig, s, markers}
+	read, err := claudeTranscriptFrom(ctx, path, lineMark{}, markers)
+	read.settings.apply(&s)
+	if err != nil || !settled {
+		read.to = lineMark{}
+	}
+	cache.claude[path] = cacheEntry{sig, s, markers, read.to}
 	cache.changed = true
 	return s, true, nil
 }

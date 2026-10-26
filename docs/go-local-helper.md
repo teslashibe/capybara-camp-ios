@@ -109,8 +109,16 @@ written. Without them, Ultracode follows the newest `ultra_effort_enter` or
 Ultracode only shows for models that offer xhigh effort.
 
 `import-cache.json` holds the Claude reads and the Codex tiers, keyed by file
-path, modification time and size. Its `version` changes whenever the scan reads
-more from a transcript, so entries from an older reader are read again.
+path, modification time, size and inode. Its `version` changes whenever the
+scan reads more from a transcript, so entries from an older reader are read
+again. Codex and Claude Code only append to a transcript, so each entry also
+records where the last whole line it read ends, with a checksum of the 256
+bytes before that point. When the file has kept its inode and those bytes, only
+the lines after it are read: a value they hold replaces the cached one, and a
+value they lack keeps it. Any other change reads the file again in full. A
+Claude transcript resumes this way only once its head (cwd, session id and
+title) is settled. Once a reply and its effort are known, the backwards read
+decodes only lines that can hold an Ultracode marker.
 
 An empty effort or speed in a Camp request means the reply keeps the session's
 setting. Codex `turn/start` then sends no `effort` or `serviceTier`, and the
