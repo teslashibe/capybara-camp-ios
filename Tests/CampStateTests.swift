@@ -121,7 +121,11 @@ private struct NoPromotionWork: CampPublishingTransport {
         store.selectModel(a, "gpt-6-luna")
         precondition(CampStore(stateDirectory: root).modelChoices[a.id] == "gpt-6-luna")
         store.applyActivity(ActivityResult(activity: [], sessions: [], models: [:], errors: [b.sourceID: "offline"]))
+        precondition(store.activity[b.id]?.state == "running" && store.stage(b) == .progress, "A failed poll keeps the last confirmed turn")
+        let later = Date().addingTimeInterval(CampStore.liveGrace + 1); store.clock = { later }
+        store.applyActivity(ActivityResult(activity: [], sessions: [], models: [:], errors: [b.sourceID: "offline"]))
         precondition(store.activity[b.id]?.state == "unknown" && store.stage(b) == .attention)
+        store.clock = Date.init
         store.applyActivity(ActivityResult(activity: [external], sessions: [], models: [:], errors: [:]))
         let idle = LiveState(id: b.id, sourceID: b.sourceID, state: "idle", model: "opus", children: [], owner: "Claude Code", pid: 123)
         store.applyActivity(ActivityResult(activity: [idle], sessions: [], models: [:], errors: [:]))

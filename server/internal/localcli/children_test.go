@@ -66,11 +66,20 @@ func TestClaudeChildWorkflowActivityAndTerminalState(t *testing.T) {
 	write(t, filepath.Join(folder, "subagents/agent-alone.jsonl"), `{"type":"system","subtype":"stop_hook_summary"}`+"\n")
 	write(t, filepath.Join(folder, "subagents/agent-alone.meta.json"), `{"description":"Independent helper","workflowPhase":"research"}`)
 	parent := Session{Provider: "Claude", Root: a.Config.Home, SessionID: "parent", Path: path}
+	cache := loadChildCache(filepath.Join(a.Config.Support, "activity-cache.json"), 1<<30)
 	get := func(busy bool) map[string]Child {
 		t.Helper()
 		rows, err := childrenFor(context.Background(), parent, busy)
 		if err != nil || len(rows) != 4 {
 			t.Fatal(rows, err)
+		}
+		// A status poll's cached scan, first reading and then reusing facts,
+		// reports exactly what a full read does.
+		cache.until = time.Now().Add(time.Minute)
+		for range 2 {
+			if cached, err := scanChildren(context.Background(), parent, busy, 0, cache); err != nil || !reflect.DeepEqual(cached, rows) {
+				t.Fatal("cached scan differs", cached, rows, err)
+			}
 		}
 		byID := map[string]Child{}
 		for _, row := range rows {
@@ -95,6 +104,59 @@ func TestClaudeChildWorkflowActivityAndTerminalState(t *testing.T) {
 	rows = get(true)
 	if rows["current:second"].Status != "cancelled" || rows["old:first"].Status != "unknown" {
 		t.Fatal(rows)
+	}
+}
+
+func TestChildScanPastItsBudgetListsEverySubagent(t *testing.T) {
+	a := fixture(t)
+	path := filepath.Join(a.Config.Home, ".claude/projects/p/parent.jsonl")
+	folder := strings.TrimSuffix(path, ".jsonl")
+	for _, id := range []string{"a", "b", "c"} {
+		write(t, filepath.Join(folder, "subagents/agent-"+id+".jsonl"), record(id, "Done")+`{"type":"system","subtype":"stop_hook_summary"}`+"\n")
+	}
+	parent := Session{Provider: "Claude", Root: a.Config.Home, SessionID: "parent", Path: path}
+	cachePath := filepath.Join(a.Config.Support, "activity-cache.json")
+	future := time.Now().Add(time.Minute)
+	scan := func(budget int64, until time.Time) map[string]Child {
+		t.Helper()
+		cache := loadChildCache(cachePath, budget)
+		cache.until = until
+		rows, err := scanChildren(context.Background(), parent, true, 0, cache)
+		if err != nil || len(rows) != 3 {
+			t.Fatal("a scan past its budget dropped subagents", rows, err)
+		}
+		cache.save(cachePath)
+		byID := map[string]Child{}
+		for _, row := range rows {
+			byID[row.ID] = row
+		}
+		return byID
+	}
+	complete := func(rows map[string]Child) (count int) {
+		for _, row := range rows {
+			if row.Status == "done" && row.Model == "fixture-model" {
+				count++
+			}
+		}
+		return count
+	}
+	if complete(scan(0, future)) != 0 || complete(scan(1<<20, time.Now())) != 0 {
+		t.Fatal("a scan without budget or time read subagent files")
+	}
+	// Every poll reads at least one changed file, so even a tiny budget gets
+	// through two facts for each of the three subagents.
+	for polls := 1; complete(scan(1, future)) < 3; polls++ {
+		if polls >= 6 {
+			t.Fatal("budgeted scans stopped making progress")
+		}
+	}
+	// A changed file past the budget keeps its last facts until a poll has room.
+	write(t, filepath.Join(folder, "subagents/agent-a.jsonl"), `{"message":{"model":"model-next"}}`+"\n")
+	if rows := scan(0, future); complete(rows) != 3 {
+		t.Fatal("a scan without budget lost saved facts", rows)
+	}
+	if rows := scan(1<<20, future); rows[":a"].Model != "model-next" || rows[":a"].Status != "unknown" || complete(rows) != 2 {
+		t.Fatal("a changed subagent kept stale facts", rows)
 	}
 }
 

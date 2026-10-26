@@ -139,6 +139,7 @@ func (o *codexObserver) snapshot(ctx context.Context, writers []rolloutWriter, d
 					value.Children[i].Status = state
 				}
 			}
+			value.State = rollupCodexState(value.State, value.Children)
 		}
 		result.Activity = append(result.Activity, value)
 	}
@@ -158,6 +159,25 @@ func (o *codexObserver) snapshot(ctx context.Context, writers []rolloutWriter, d
 	sort.Slice(result.Activity, func(i, j int) bool { return result.Activity[i].ID < result.Activity[j].ID })
 	sort.Slice(result.Sessions, func(i, j int) bool { return result.Sessions[i].ID < result.Sessions[j].ID })
 	return result
+}
+
+// A parent whose turn ended keeps working through the agents it spawned, and
+// those agents have no card of their own: their work and their approval waits
+// surface on the parent. Children without a live observation never change it.
+func rollupCodexState(parent string, children []Child) string {
+	running := false
+	for _, child := range children {
+		switch child.Status {
+		case "waiting":
+			return "waiting"
+		case "running":
+			running = true
+		}
+	}
+	if running && parent == "idle" {
+		return "running"
+	}
+	return parent
 }
 
 // Each profile's read-only socket reconnects independently. Only immutable

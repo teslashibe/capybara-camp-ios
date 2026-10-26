@@ -59,10 +59,63 @@ func lastModel(ctx context.Context, path string) string {
 }
 
 func childrenFor(ctx context.Context, parent Session, busy bool) ([]Child, error) {
-	return childrenForLimit(ctx, parent, busy, 0)
+	return scanChildren(ctx, parent, busy, 0, nil)
 }
 
 func childrenForLimit(ctx context.Context, parent Session, busy bool, limit int) ([]Child, error) {
+	return scanChildren(ctx, parent, busy, limit, nil)
+}
+
+// One agent in a workflow journal: its latest label and phase, and the last
+// event that set its status ("started", "done", "failed" or "stopped").
+type journalAgent struct {
+	ID    string `json:"id"`
+	Name  string `json:"name,omitempty"`
+	Phase string `json:"phase,omitempty"`
+	Last  string `json:"last,omitempty"`
+}
+
+func readJournal(ctx context.Context, path string, limit int) ([]journalAgent, error) {
+	agents := []journalAgent{}
+	index := map[string]int{}
+	err := readLines(ctx, path, false, func(_ int, d map[string]any) error {
+		id := str(d["agentId"])
+		if id == "" {
+			return nil
+		}
+		i, ok := index[id]
+		if !ok {
+			if limit > 0 && len(agents) >= limit {
+				return errors.New("too many child histories")
+			}
+			i = len(agents)
+			index[id] = i
+			agents = append(agents, journalAgent{ID: id, Name: id})
+		}
+		switch str(d["type"]) {
+		case "started":
+			agents[i].Name = str(d["label"])
+			if agents[i].Name == "" {
+				agents[i].Name = id
+			}
+			agents[i].Phase = str(d["phase"])
+			agents[i].Last = "started"
+		case "result", "completed":
+			agents[i].Last = "done"
+		case "error", "failed":
+			agents[i].Last = "failed"
+		case "cancelled", "stopped":
+			agents[i].Last = "stopped"
+		}
+		return nil
+	})
+	return agents, err
+}
+
+// scanChildren lists a parent's subagents. A status poll passes its cache so
+// files that did not change since an earlier poll are not read again; every
+// other caller passes nil and reads each file.
+func scanChildren(ctx context.Context, parent Session, busy bool, limit int, cache *childCache) ([]Child, error) {
 	result := []Child{}
 	if err := ctx.Err(); err != nil {
 		return result, err
@@ -81,61 +134,65 @@ func childrenForLimit(ctx context.Context, parent Session, busy bool, limit int)
 	}
 	latest := ""
 	var updated int64
+	stats := map[string]os.FileInfo{}
 	for _, path := range journals {
-		if info, err := os.Stat(path); err == nil && info.ModTime().UnixNano() > updated {
-			updated = info.ModTime().UnixNano()
-			latest = path
+		if info, err := os.Stat(path); err == nil {
+			stats[path] = info
+			if info.ModTime().UnixNano() > updated {
+				updated = info.ModTime().UnixNano()
+				latest = path
+			}
 		}
 	}
 	state := map[string]Child{}
 	for _, path := range journals {
+		info, ok := stats[path]
+		if !ok {
+			continue
+		}
 		workflow := filepath.Base(filepath.Dir(path))
-		var terminal map[string]any
-		_ = readJSON(filepath.Join(folder, "workflows", workflow+".json"), &terminal)
-		err := readLines(ctx, path, false, func(_ int, d map[string]any) error {
-			id := str(d["agentId"])
-			if id == "" {
-				return nil
-			}
-			key := workflow + ":" + id
-			row, ok := state[key]
-			if !ok {
-				row = Child{Name: id, Status: "unknown"}
-			}
-			switch str(d["type"]) {
-			case "started":
-				row.Name = str(d["label"])
-				if row.Name == "" {
-					row.Name = id
-				}
-				row.Phase = str(d["phase"])
-				row.Status = "unknown"
-				if busy && path == latest && !isFile(filepath.Join(folder, "workflows", workflow+".json")) {
-					row.Status = "running"
-				}
-			case "result", "completed":
-				row.Status = "done"
-			case "error", "failed":
-				row.Status = "failed"
-			case "cancelled", "stopped":
-				row.Status = "stopped"
-			}
-			if row.Status == "running" || row.Status == "unknown" {
-				switch str(terminal["status"]) {
+		terminalPath := filepath.Join(folder, "workflows", workflow+".json")
+		finished, terminal := false, ""
+		if stat, err := os.Stat(terminalPath); err == nil && stat.Mode().IsRegular() {
+			finished = true
+			facts, _ := cache.facts(ctx, "terminal", terminalPath, stat, stat.Size(), func(context.Context) (cachedFacts, error) {
+				var value map[string]any
+				_ = readJSON(terminalPath, &value)
+				switch status := str(value["status"]); status {
 				case "cancelled", "stopped", "failed":
-					row.Status = str(terminal["status"])
+					return cachedFacts{Value: status}, nil
 				}
-			}
-			state[key] = row
-			if limit > 0 && len(state) > limit {
-				return errors.New("too many child histories")
-			}
-			return nil
+				return cachedFacts{}, nil
+			})
+			terminal = facts.Value
+		}
+		facts, err := cache.facts(ctx, "journal", path, info, info.Size(), func(ctx context.Context) (cachedFacts, error) {
+			agents, err := readJournal(ctx, path, limit)
+			return cachedFacts{Agents: agents}, err
 		})
 		if err != nil && (ctx.Err() != nil || limit > 0) {
 			return result, err
 		}
+		for _, agent := range facts.Agents {
+			status := "unknown"
+			switch agent.Last {
+			case "started":
+				if busy && path == latest && !finished {
+					status = "running"
+				}
+			case "done", "failed", "stopped":
+				status = agent.Last
+			}
+			if (status == "running" || status == "unknown") && terminal != "" {
+				status = terminal
+			}
+			state[workflow+":"+agent.ID] = Child{Name: agent.Name, Phase: agent.Phase, Status: status}
+		}
+		if limit > 0 && len(state) > limit {
+			return result, errors.New("too many child histories")
+		}
 	}
+	scripts := map[string]string{}
 	err := filepath.WalkDir(agents, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if os.IsNotExist(walkErr) {
@@ -145,6 +202,10 @@ func childrenForLimit(ctx context.Context, parent Session, busy bool, limit int)
 		}
 		if d.IsDir() || !strings.HasPrefix(d.Name(), "agent-") || !strings.HasSuffix(d.Name(), ".jsonl") {
 			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
 		}
 		id := strings.TrimSuffix(strings.TrimPrefix(d.Name(), "agent-"), ".jsonl")
 		workflow := filepath.Base(filepath.Dir(path))
@@ -156,17 +217,27 @@ func childrenForLimit(ctx context.Context, parent Session, busy bool, limit int)
 		row, known := state[workflow+":"+id]
 		if !known {
 			row.Status = "unknown"
-			_ = tailLines(ctx, path, 128<<10, func(_ int, d map[string]any) error {
-				if str(d["type"]) == "system" && str(d["subtype"]) == "stop_hook_summary" {
-					row.Status = "done"
-				}
-				return nil
+			done, _ := cache.facts(ctx, "done", path, info, min(info.Size(), 128<<10), func(ctx context.Context) (cachedFacts, error) {
+				facts := cachedFacts{}
+				err := tailLines(ctx, path, 128<<10, func(_ int, d map[string]any) error {
+					if str(d["type"]) == "system" && str(d["subtype"]) == "stop_hook_summary" {
+						facts.Value = "done"
+					}
+					return nil
+				})
+				return facts, err
 			})
+			if done.Value == "done" {
+				row.Status = "done"
+			}
 		}
+		model, _ := cache.facts(ctx, "model", path, info, min(info.Size(), 256<<10), func(ctx context.Context) (cachedFacts, error) {
+			return cachedFacts{Value: lastModel(ctx, path)}, nil
+		})
 		row.ID = workflow + ":" + id
 		row.SessionID = id
 		row.Path = path
-		row.Model = lastModel(ctx, path)
+		row.Model = model.Value
 		if row.Name == "" {
 			row.Name = str(meta["description"])
 		}
@@ -178,14 +249,16 @@ func childrenForLimit(ctx context.Context, parent Session, busy bool, limit int)
 		}
 		row.Workflow = workflow
 		if workflow != "" {
-			scripts, _ := filepath.Glob(filepath.Join(folder, "workflows", "scripts", "*"+workflow+".js"))
-			if len(scripts) > 0 {
-				row.Workflow = strings.TrimSuffix(strings.TrimSuffix(filepath.Base(scripts[0]), ".js"), "-"+workflow)
+			name, ok := scripts[workflow]
+			if !ok {
+				name = workflow
+				matches, _ := filepath.Glob(filepath.Join(folder, "workflows", "scripts", "*"+workflow+".js"))
+				if len(matches) > 0 {
+					name = strings.TrimSuffix(strings.TrimSuffix(filepath.Base(matches[0]), ".js"), "-"+workflow)
+				}
+				scripts[workflow] = name
 			}
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
+			row.Workflow = name
 		}
 		row.Updated = float64(info.ModTime().UnixNano()) / 1e9
 		result = append(result, row)
@@ -194,16 +267,14 @@ func childrenForLimit(ctx context.Context, parent Session, busy bool, limit int)
 		}
 		return ctx.Err()
 	})
-	if err != nil {
-		return result, err
-	}
+	// A scan stopped early still lists running subagents first.
 	sort.Slice(result, func(i, j int) bool {
 		if (result[i].Status == "running") != (result[j].Status == "running") {
 			return result[i].Status == "running"
 		}
 		return result[i].Updated > result[j].Updated
 	})
-	return result, nil
+	return result, err
 }
 
 func codexChildren(ctx context.Context, parent Session) ([]Child, error) {

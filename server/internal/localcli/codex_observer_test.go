@@ -518,3 +518,91 @@ func TestCodexObserverBoundsUnfinishedRecordBuffers(t *testing.T) {
 		t.Fatal("closed writers retained their buffers")
 	}
 }
+
+// A parent thread and one spawned agent, each with its own rollout path.
+func codexSpawnFixture(t *testing.T) (Source, string) {
+	t.Helper()
+	root := filepath.Join(fixture(t).Config.Home, ".codex")
+	parentPath := filepath.Join(root, "sessions/2026/10/25/rollout-parent.jsonl")
+	childPath := filepath.Join(root, "sessions/2026/10/25/rollout-child.jsonl")
+	makeDB(t, filepath.Join(root, "state_5.sqlite"), `CREATE TABLE threads(id,title,cwd,rollout_path,updated_at,model,source,archived,agent_nickname,agent_role);
+CREATE TABLE thread_spawn_edges(parent_thread_id,child_thread_id,status);
+INSERT INTO threads VALUES('parent','Parent','/w','`+parentPath+`',1,'m','vscode',0,NULL,NULL),
+ ('child','Child','/w','`+childPath+`',2,'m','{"subagent":{"thread_spawn":{"parent_thread_id":"parent","depth":1,"agent_path":"/root/a","agent_nickname":"Maple","agent_role":"worker"}}}',0,'Maple','worker');
+INSERT INTO thread_spawn_edges VALUES('parent','child','open');`)
+	return sourceFor(root, "Codex"), root
+}
+
+func observedLive(o CodexObservation, id string) LiveState {
+	for _, live := range o.Activity {
+		if live.ID == id {
+			return live
+		}
+	}
+	return LiveState{}
+}
+
+func TestCodexObserverKeepsParentRunningWhileSpawnedAgentsWork(t *testing.T) {
+	source, _ := codexSpawnFixture(t)
+	active := func(flags ...any) map[string]any {
+		return map[string]any{"type": "active", "activeFlags": append([]any{}, flags...)}
+	}
+	for _, tc := range []struct {
+		name          string
+		parent, child map[string]any
+		want, kid     string
+	}{
+		{"idle parent with a running agent stays in progress", map[string]any{"type": "idle"}, active(), "running", "running"},
+		{"idle parent with a finished agent is idle", map[string]any{"type": "idle"}, map[string]any{"type": "idle"}, "idle", "done"},
+		{"an agent's approval wait surfaces on the parent", active(), active("waitingOnApproval"), "waiting", "waiting"},
+		{"an agent with an unreadable status does not move the parent", map[string]any{"type": "idle"}, map[string]any{"type": "systemError"}, "idle", "unknown"},
+		{"the parent's own wait wins over a running agent", active("waitingOnUserInput"), active(), "waiting", "running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := newCodexObserver([]Source{source})
+			daemon := map[string]map[string]map[string]any{source.ID: {
+				"parent": {"id": "parent", "source": "vscode", "status": tc.parent},
+				"child":  {"id": "child", "source": map[string]any{"subagent": true}, "parentThreadId": "parent", "status": tc.child},
+			}}
+			snapshot := o.snapshot(context.Background(), nil, daemon, "")
+			parent := observedLive(snapshot, source.ID+":parent")
+			if parent.State != tc.want || len(parent.Children) != 1 || parent.Children[0].Status != tc.kid || len(snapshot.Sessions) != 1 {
+				t.Fatalf("parent %q children %+v sessions %d", parent.State, parent.Children, len(snapshot.Sessions))
+			}
+		})
+	}
+}
+
+func TestCodexRolloutParentStaysRunningUntilSpawnedAgentFinishes(t *testing.T) {
+	source, root := codexSpawnFixture(t)
+	parentPath := filepath.Join(root, "sessions/2026/10/25/rollout-parent.jsonl")
+	childPath := filepath.Join(root, "sessions/2026/10/25/rollout-child.jsonl")
+	line := func(value map[string]any) string {
+		data, _ := json.Marshal(value)
+		return string(data) + "\n"
+	}
+	event := func(kind, turn string) string {
+		return line(map[string]any{"type": "event_msg", "payload": map[string]any{"type": kind, "turn_id": turn}})
+	}
+	meta := func(id string) string {
+		return line(map[string]any{"type": "session_meta", "payload": map[string]any{"id": id}})
+	}
+	write(t, parentPath, meta("parent")+event("task_started", "p1")+event("task_complete", "p1"))
+	write(t, childPath, meta("child")+event("task_started", "c1"))
+	writer := func(path string) rolloutWriter {
+		info, _ := os.Stat(path)
+		stat := info.Sys().(*syscall.Stat_t)
+		return rolloutWriter{SourceID: source.ID, Path: path, PID: 7, Device: uint64(stat.Dev), Inode: uint64(stat.Ino)}
+	}
+	o := newCodexObserver([]Source{source})
+	if parent := observedLive(o.snapshot(context.Background(), []rolloutWriter{writer(parentPath), writer(childPath)}, nil, ""), source.ID+":parent"); parent.State != "running" {
+		t.Fatal("parent left In progress while its agent worked", parent)
+	}
+	f, _ := os.OpenFile(childPath, os.O_APPEND|os.O_WRONLY, 0600)
+	io.WriteString(f, event("task_complete", "c1"))
+	f.Close()
+	o.children = map[string]observedChildren{}
+	if parent := observedLive(o.snapshot(context.Background(), []rolloutWriter{writer(parentPath), writer(childPath)}, nil, ""), source.ID+":parent"); parent.State != "idle" {
+		t.Fatal("parent stayed running after its agent finished", parent)
+	}
+}

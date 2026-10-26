@@ -80,26 +80,46 @@ func findTranscript(source Source, id string) string {
 	return ""
 }
 
-func (a *App) Activity(ctx context.Context, request ActivityRequest) (ActivityResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+// Limits on one status poll. Each parent's subagent scan gets a read deadline
+// and a hard deadline, and the whole poll one read budget. Files left unread
+// keep the facts saved by earlier polls; a parent past its hard deadline keeps
+// the subagents listed so far, and profiles left when the poll's deadline
+// passes report a timeout. Tests shorten the limits and stall the scan.
+var (
+	claudeActivityTime   = 30 * time.Second
+	claudeChildReadTime  = 2 * time.Second
+	claudeChildScanTime  = 5 * time.Second
+	claudeChildReadBytes = int64(64 << 20)
+	activityChildren     = scanChildren
+)
+
+func (a *App) Activity(parent context.Context, request ActivityRequest) (ActivityResult, error) {
+	ctx, cancel := context.WithTimeout(parent, claudeActivityTime)
 	defer cancel()
 	result := ActivityResult{Activity: []LiveState{}, Sessions: []Session{}, Models: map[string][]Model{}, Errors: map[string]string{}}
 	if len(request.Sources) > 256 {
 		return result, errors.New("Too many source profiles in one status request")
 	}
+	cachePath := filepath.Join(a.Config.Support, "activity-cache.json")
+	cache := loadChildCache(cachePath, claudeChildReadBytes)
 	metadata := map[string]map[string]map[string]any{}
 	for _, source := range request.Sources {
-		if err := ctx.Err(); err != nil {
+		if err := parent.Err(); err != nil {
 			return result, err
 		}
 		result.Models[source.ID] = modelsFor(source)
 		if source.Provider != "Claude" {
 			continue
 		}
+		if ctx.Err() != nil {
+			// Only the profiles this poll could not reach report an error.
+			result.Errors[source.ID] = "Live status timed out"
+			continue
+		}
 		rows, err := a.liveClaude(ctx, source)
 		if err != nil {
-			if ctx.Err() != nil {
-				return result, ctx.Err()
+			if parent.Err() != nil {
+				return result, parent.Err()
 			}
 			result.Errors[source.ID] = err.Error()
 			continue
@@ -131,23 +151,26 @@ func (a *App) Activity(ctx context.Context, request ActivityRequest) (ActivityRe
 			s.Model = str(meta["model"])
 			lastSettings(ctx, "Claude", path).apply(&s)
 			children := []Child{}
-			if state == "running" || s.ID == request.SelectedID {
-				children, err = childrenFor(ctx, s, state == "running")
-				if err != nil {
-					if ctx.Err() != nil {
-						return result, ctx.Err()
-					}
-					// Missing child files do not invalidate the authoritative
-					// parent's live state returned by the CLI.
+			if (state == "running" || s.ID == request.SelectedID) && ctx.Err() == nil {
+				// A slow, partial or missing child scan never invalidates the
+				// parent's live state returned by the CLI, nor the other
+				// sessions observed in this poll.
+				scan, cancelScan := context.WithTimeout(ctx, claudeChildScanTime)
+				cache.until = time.Now().Add(claudeChildReadTime)
+				children, _ = activityChildren(scan, s, state == "running", 0, cache)
+				cancelScan()
+				if children == nil {
+					children = []Child{}
 				}
 			}
 			result.Activity = append(result.Activity, LiveState{ID: s.ID, SourceID: source.ID, State: state, Model: s.Model, Effort: s.Effort, Speed: s.Speed, Children: children, Owner: "Claude Code", PID: int(number(row["pid"]))})
 			result.Sessions = append(result.Sessions, s)
 		}
 	}
-	if err := ctx.Err(); err != nil {
+	if err := parent.Err(); err != nil {
 		return result, err
 	}
+	cache.save(cachePath)
 	result.ObservedAt = float64(time.Now().UnixNano()) / 1e9
 	return result, nil
 }

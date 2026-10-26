@@ -4,6 +4,9 @@ The V1 development app has a native notification inbox with All and Unread
 views, read controls and result links. Local turns, completed five-step plans,
 observed terminal completions and shared request updates feed the same inbox.
 Planning steps and subagent events do not each produce an alert.
+A status check that fails or runs slow is not a finished turn, and neither is
+a Codex orchestrator's gap while its agents work. A turn that ends while status
+is unavailable gets one alert when status returns.
 
 Tab reaches the filters, inbox actions and entries. Space or Return activates
 the focused filter, action or entry. Escape closes notification settings,

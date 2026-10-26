@@ -28,7 +28,11 @@ import Foundation
         precondition(store.stage(session) == .attention)
         store.applyCodexActivity(CodexActivityUpdate(activity: [live("running")], sessions: [], errors: [:]))
         store.applyCodexActivity(CodexActivityUpdate(activity: [], sessions: [], errors: [source.id: "disconnected"]))
+        precondition(store.activity[session.id]?.state == "running" && store.stage(session) == .progress, "A dropped observer keeps the last confirmed turn")
+        let later = Date().addingTimeInterval(CampStore.liveGrace + 1); store.clock = { later }
+        store.applyCodexActivity(CodexActivityUpdate(activity: [], sessions: [], errors: [source.id: "disconnected"]))
         precondition(store.activity[session.id]?.state == "unknown" && store.stage(session) == .attention)
+        store.clock = Date.init
         store.applyCodexActivity(CodexActivityUpdate(activity: [live("running")], sessions: [], errors: [:]))
         store.applyCodexActivity(CodexActivityUpdate(activity: [live("idle")], sessions: [], errors: [:]))
         precondition(store.stage(session) == .attention)
