@@ -408,7 +408,7 @@ struct ProviderModelChooser: View {
                 HStack(spacing: 6) {
                     Text(option.label).font(.system(size: 12))
                     ForEach(Self.tags(option), id: \.self) { tag in
-                        Text(tag).font(.system(size: 9)).foregroundStyle(campGreen).padding(.horizontal, 5).padding(.vertical, 1).background(campGreen.opacity(0.1)).clipShape(Capsule())
+                        Text(tag).font(.system(size: 10)).foregroundStyle(campGreen).padding(.horizontal, 5).padding(.vertical, 1).background(campGreen.opacity(0.1)).clipShape(Capsule())
                     }
                 }
                 if option.label != option.id { Text(option.id).font(.system(size: 10, design: .monospaced)).foregroundStyle(campMuted).lineLimit(1) }

@@ -121,13 +121,13 @@ struct PlanningBriefText: View {
         VStack(alignment: .leading, spacing: 4) {
             if expanded {
                 ScrollView { Text(text).font(.system(size: 12)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                    .frame(maxHeight: 160)
+                    .frame(maxHeight: 120)
             } else {
                 Text(text).font(.system(size: 12)).textSelection(.enabled).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
             }
             if planningBriefIsLong(text) {
-                Button(expanded ? "Show less" : "Show full brief") { expanded.toggle() }
-                    .buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(campGreen)
+                CampPlainButton { expanded.toggle() } label: { Text(expanded ? "Show less" : "Show full brief") }
+                    .font(.system(size: 10)).foregroundStyle(campGreen)
             }
         }
     }

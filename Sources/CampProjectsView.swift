@@ -52,8 +52,8 @@ struct ProjectSidebar: View {
     @ViewBuilder private func showAll(_ projects:[CampProject],expanded:Binding<Bool>) -> some View {
         let count=projects.filter { !$0.isArchived && !$0.isInbox }.count
         if count > 3 {
-            Button(expanded.wrappedValue ? "Show fewer" : "Show all (\(count))") { expanded.wrappedValue.toggle() }
-                .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(campGreen).padding(.leading, 6).frame(minHeight: 24)
+            CampPlainButton { expanded.wrappedValue.toggle() } label: { Text(expanded.wrappedValue ? "Show fewer" : "Show all (\(count))") }
+                .font(.system(size: 11)).foregroundStyle(campGreen).padding(.leading, 6).frame(minHeight: 24)
         }
     }
     private func entry(_ title:String,key:String,icon:String) -> some View {

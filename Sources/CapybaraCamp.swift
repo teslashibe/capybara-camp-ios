@@ -1628,12 +1628,12 @@ struct RootView: View {
                 }
                 if health.state == .problem {
                     CampErrorText(health.detail, size: 11).lineLimit(4).textSelection(.enabled).help(health.detail)
-                    Button("Retry") { store.refresh() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(campGreen)
+                    CampPlainButton { store.refresh() } label: { Text("Retry") }.font(.system(size: 11)).foregroundStyle(campGreen)
                 } else {
                     Text(health.detail).font(.system(size: 11)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
                 }
                 CampConnectionStatusRow(cloud: store.cloud) { showCamp = true }
-                Button("Manage sources") { store.sourceSheet = true }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(campGreen)
+                CampPlainButton { store.sourceSheet = true } label: { Text("Manage sources") }.font(.system(size: 11)).foregroundStyle(campGreen)
             }.padding(14).background(.white.opacity(0.65)).clipShape(RoundedRectangle(cornerRadius: 12))
         }.padding(22).frame(width: 224).frame(maxHeight: .infinity).background(Color(hex: CampPalette.sidebar))
     }
@@ -1697,12 +1697,14 @@ struct CampConnectionStatusRow: View {
     @ObservedObject var cloud: CampConnection
     let open: () -> Void
     var body: some View {
-        Button(action: open) {
+        // A failed sign-in leaves an error, but only a connected Camp can warn.
+        let problem = cloud.signedIn && !cloud.error.isEmpty
+        CampPlainButton(action: open) {
             HStack(spacing: 7) {
-                Circle().fill(!cloud.error.isEmpty ? campWarning : cloud.status == "Connected to Camp" ? campGreen : campMuted).frame(width: 6, height: 6)
+                Circle().fill(problem ? campWarning : cloud.status == "Connected to Camp" ? campGreen : campMuted).frame(width: 6, height: 6)
                 Text(cloud.signedIn ? cloud.status : "No Camp connected").font(.system(size: 11, weight: .medium)).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(cloud.error.isEmpty ? "Open Camp settings" : cloud.error)
+        }.help(problem ? cloud.error : "Open Camp settings")
     }
 }
 
