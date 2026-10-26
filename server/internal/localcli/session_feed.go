@@ -180,12 +180,15 @@ type codexStore struct {
 	query    codexQuery
 	stamps   map[string]codexStamp
 	sessions map[string]Session
+	compares uint64
 	queries  int
 }
 
 type codexStamp struct {
 	updated  float64
 	archived bool
+	// The compare that last saw this row; older rows were deleted.
+	seen uint64
 }
 
 func (c *codexStore) close() {
@@ -240,7 +243,7 @@ func (c *codexStore) load(ctx context.Context, source Source) error {
 		if _, seen := stamps[id]; seen {
 			return
 		}
-		stamps[id] = codexStamp{number(d[query.stamp]), boolean(d["archived"])}
+		stamps[id] = codexStamp{number(d[query.stamp]), boolean(d["archived"]), c.compares}
 		if s, ok := codexRowSession(source, d); ok {
 			sessions[id] = s
 		}
@@ -303,24 +306,45 @@ func (c *codexStore) check(ctx context.Context, source Source, force bool) (map[
 	if c.query.archived {
 		archived = "archived"
 	}
-	stampQuery := codexQuery{names: []string{"id", c.query.stamp, "archived"}}
-	stamps := map[string]codexStamp{}
-	err = c.rows(ctx, stampQuery, "SELECT id,"+c.query.stamp+","+archived+" FROM threads", nil, func(d map[string]any) {
-		if id := str(d["id"]); id != "" {
-			stamps[id] = codexStamp{number(d[c.query.stamp]), boolean(d["archived"])}
-		}
-	})
+	// Rows are compared in place and scanned into plain values: this runs on
+	// every commit, over every thread the profile has.
+	c.compares++
+	c.queries++
+	rows, err := c.conn.QueryContext(ctx, "SELECT id,"+c.query.stamp+","+archived+" FROM threads")
 	if err != nil {
 		return nil, err
 	}
 	var changed []string
-	for id, stamp := range stamps {
-		if old, ok := c.stamps[id]; !ok || old != stamp {
+	seen := 0
+	for rows.Next() {
+		var id string
+		var updated, flag any
+		if err := rows.Scan(&id, &updated, &flag); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		stamp, ok := c.stamps[id]
+		if ok && stamp.seen != c.compares {
+			seen++
+			stamp.seen = c.compares
+			c.stamps[id] = stamp
+		}
+		// A changed row keeps its old stamp until its fetch succeeds.
+		if !ok || stamp.updated != number(updated) || stamp.archived != boolean(flag) {
 			changed = append(changed, id)
 		}
 	}
-	for id := range c.stamps {
-		if _, ok := stamps[id]; !ok {
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if seen < len(c.stamps) {
+		for id, stamp := range c.stamps {
+			if stamp.seen == c.compares {
+				continue
+			}
+			delete(c.stamps, id)
 			if _, shown := c.sessions[id]; shown {
 				delete(c.sessions, id)
 				touched[id] = true
@@ -331,28 +355,39 @@ func (c *codexStore) check(ctx context.Context, source Source, force bool) (map[
 	for start := 0; start < len(changed); start += 256 {
 		batch := changed[start:min(start+256, len(changed))]
 		args := make([]any, len(batch))
+		fetched := map[string]bool{}
 		for i, id := range batch {
 			args[i] = id
-			// A row deleted after the stamp query is removed now.
-			if _, shown := c.sessions[id]; shown {
-				touched[id] = true
-			}
-			delete(c.sessions, id)
 		}
 		statement := "SELECT " + strings.Join(c.query.exprs, ",") + " FROM threads WHERE id IN (?" + strings.Repeat(",?", len(batch)-1) + ")"
 		err = c.rows(ctx, c.query, statement, args, func(d map[string]any) {
 			id := str(d["id"])
-			stamps[id] = codexStamp{number(d[c.query.stamp]), boolean(d["archived"])}
+			fetched[id] = true
+			c.stamps[id] = codexStamp{number(d[c.query.stamp]), boolean(d["archived"]), c.compares}
+			_, shown := c.sessions[id]
 			if s, ok := codexRowSession(source, d); ok {
 				c.sessions[id] = s
+				touched[id] = true
+			} else if shown {
+				delete(c.sessions, id)
 				touched[id] = true
 			}
 		})
 		if err != nil {
 			return touched, err
 		}
+		// A row deleted after the compare goes now.
+		for _, id := range batch {
+			if !fetched[id] {
+				delete(c.stamps, id)
+				if _, shown := c.sessions[id]; shown {
+					delete(c.sessions, id)
+					touched[id] = true
+				}
+			}
+		}
 	}
-	c.stamps, c.version = stamps, version
+	c.version = version
 	return touched, nil
 }
 
