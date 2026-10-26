@@ -2154,7 +2154,7 @@ struct PromptQueueView: View {
                                 Text("\(index + 1)").foregroundStyle(campMuted)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                                    if item.state == "needsReview" { CampErrorText("Unconfirmed delivery · Check the transcript before resubmitting") }
+                                    if item.state == "needsReview" { CampErrorText("Unconfirmed · Check the transcript before resubmitting") }
                                     else if item.state == "sending" { Text("Starting…").foregroundStyle(campMuted) }
                                 }
                                 Button { store.editQueued(item) } label: { CampIconLabel(symbol: "pencil") }.help("Edit queued prompt").disabled(item.state == "sending")

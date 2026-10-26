@@ -227,7 +227,7 @@ struct CloudRequestQueueView: View {
         case "claimed": return "Starting \(location)"
         case "started": return "Running \(location)"
         case "cancel_requested": return "Stopping \(location)"
-        case "outcome_unknown": return "Delivery unconfirmed · The owner must review the transcript"
+        case "outcome_unknown": return campStateLabel(state) + " · The owner must review the transcript"
         case "completed": return "Completed"
         case "failed": return "Failed"
         case "cancelled": return "Cancelled"

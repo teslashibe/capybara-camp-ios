@@ -20,20 +20,10 @@ enum PlanningMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
-// One set of plain, sentence-case words for saved plan, step and
-// implementation states, so no raw state string reaches a label.
+// Saved plan, step and implementation states use the shared labels. A
+// planning step records an unconfirmed outcome as "unknown".
 func planningStateLabel(_ state: String) -> String {
-    switch state {
-    case "pending": return "Waiting"
-    case "pending_approval": return "Waiting for approval"
-    case "starting", "claimed": return "Starting"
-    case "started": return "Running"
-    case "cancel_requested": return "Stopping"
-    case "unknown", "outcome_unknown": return "Unconfirmed"
-    default:
-        let words = state.replacingOccurrences(of: "_", with: " ")
-        return words.prefix(1).uppercased() + words.dropFirst()
-    }
+    campStateLabel(state == "unknown" ? "outcome_unknown" : state)
 }
 
 // A started brief shows three lines until expanded; past that it gets a

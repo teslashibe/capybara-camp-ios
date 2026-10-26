@@ -73,16 +73,19 @@ struct CampErrorText: View {
     }
 }
 
-/// A provider, helper or Camp state as a plain sentence-case label, so raw
-/// values such as "unknown" or "needs_review" never reach the screen.
+/// A provider, helper, Camp or planning state as a plain sentence-case label,
+/// so raw values such as "unknown" or "needs_review" never reach the screen
+/// and one state reads the same on every screen.
 func campStateLabel(_ value: String) -> String {
     switch value {
-    case "", "unknown", "outcome_unknown": return "Status unavailable"
+    case "", "unknown": return "Status unavailable"
+    case "outcome_unknown": return "Unconfirmed"
+    case "pending": return "Waiting"
+    case "starting", "claimed": return "Starting"
     case "running", "started": return "Running"
     case "waiting", "pending_approval": return "Waiting for approval"
     case "needs_review", "needsReview": return "Needs review"
     case "cancel_requested": return "Stopping"
-    case "claimed": return "Picked up"
     default:
         let words = value.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").lowercased()
         return words.prefix(1).uppercased() + words.dropFirst()
@@ -278,7 +281,7 @@ struct PlanningParticipant: Identifiable {
 
     static func progress(_ steps: [(phase: String, state: String)], planState: String) -> String {
         let states = Set(steps.map(\.state))
-        if !states.isDisjoint(with: ["unknown", "outcome_unknown"]) { return "Needs review" }
+        if !states.isDisjoint(with: ["unknown", "outcome_unknown"]) { return campStateLabel("outcome_unknown") }
         if states.contains("failed") { return "Failed" }
         if states.contains("cancel_requested") { return "Stopping" }
         if !states.isDisjoint(with: ["starting", "running", "started", "claimed"]) { return "Working" }

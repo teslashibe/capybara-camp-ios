@@ -45,7 +45,13 @@ private struct NoPromotionWork: CampPublishingTransport {
         catch { precondition(error.localizedDescription.contains("bundled Go session helper is missing")) }
         // Raw states never reach the screen as codes.
         precondition(campStateLabel("unknown") == "Status unavailable" && campStateLabel("needs_review") == "Needs review")
-        precondition(campStateLabel("claimed") == "Picked up" && campStateLabel("completed") == "Completed" && campStateLabel("new_provider-state") == "New provider state")
+        precondition(campStateLabel("claimed") == "Starting" && campStateLabel("completed") == "Completed" && campStateLabel("new_provider-state") == "New provider state")
+        // One state reads the same in Camp queues, planning panes and planner tiles.
+        for state in ["claimed", "pending", "started", "cancel_requested", "outcome_unknown", "needs_review", "pending_approval"] {
+            precondition(planningStateLabel(state) == campStateLabel(state), "\(state) has two names")
+        }
+        precondition(planningStateLabel("unknown") == campStateLabel("outcome_unknown") && PlanningParticipant.progress([("draft", "unknown")], planState: "needs_review") == planningStateLabel("unknown"))
+        precondition(CloudRequestQueueView.stateLabel("outcome_unknown", cloud: true).hasPrefix(campStateLabel("outcome_unknown") + " · "))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = CampStore(stateDirectory: root)

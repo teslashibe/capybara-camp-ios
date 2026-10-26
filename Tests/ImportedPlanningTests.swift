@@ -46,9 +46,9 @@ actor ImportedPlanningFixture: CampPublishingTransport {
                 steps: [.init(ordinal: 0, slot: 0, phase: "draft", state: "outcome_unknown", output: "Partial saved answer", usage: usage)], sources: [], mode: .single, imported: imported),
             campId: scope.campId, creatorUserId: actor.userId, shared: false, revision: 1, activeVersion: 1, updatedAt: Date())
         precondition(result.valid)
-        precondition(PlanningParticipant.progress(result.version.steps.map { ($0.phase, $0.state) }, planState: result.version.state) == "Needs review",
+        precondition(PlanningParticipant.progress(result.version.steps.map { ($0.phase, $0.state) }, planState: result.version.state) == "Unconfirmed",
             "An imported unconfirmed result was presented as ready")
-        precondition(PlanningParticipant.progress([("draft", "unknown"), ("review", "cancelled")], planState: "needs_review") == "Needs review",
+        precondition(PlanningParticipant.progress([("draft", "unknown"), ("review", "cancelled")], planState: "needs_review") == "Unconfirmed",
             "Cancelling the remaining review hid the unconfirmed local draft")
         precondition(PlanningParticipant.progress([("draft", "completed"), ("review", "failed")], planState: "failed") == "Failed",
             "A completed draft hid a failed review")
