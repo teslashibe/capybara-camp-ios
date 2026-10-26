@@ -119,13 +119,16 @@ struct SharedPlanningCard: View {
         let shared = draft?.input.shared ?? ticket?.shared ?? false
         let status = draft?.cancelRequested == true ? "Cancellation waiting to sync" : planning.pending(id) ? "Waiting to sync" : ticket?.implementation?.statusLabel ?? (ticket?.state == "ready" ? "Plan ready to review" : "\(ticket?.completed ?? 0) of \(mode.turnLimit) · \(planningStateLabel(ticket?.state ?? "draft"))")
         let open = { store.openPlan(session, section: ticket?.implementation == nil ? "Plans" : "Implementation") }
+        // The ··· menu and the right-click menu offer the same actions.
+        let menu = Group { Button(ticket?.implementation == nil ? "Open plan" : "Open chat", action: open); ProjectAssignmentMenu(store:store,session:session) }
         CampTaskCard(store: store, session: session, spokenStatus: status, open: open) {
             HStack {
                 CampCardProvider(provider: ticket?.implementation?.provider ?? "Planning").allowsHitTesting(false)
                 Spacer()
                 Image(systemName: shared ? "person.2" : "lock").font(.system(size: 10)).foregroundStyle(campMuted).help(planPrivacyLabel(shared)).accessibilityLabel(planPrivacyLabel(shared))
-                Menu { Button("Open plan") { store.open(session) };ProjectAssignmentMenu(store:store,session:session) } label: { Image(systemName: "ellipsis").foregroundStyle(campMuted).frame(width: 28, height: 28) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Plan actions for \(session.title)")
+                Menu { menu } label: { Image(systemName: "ellipsis").foregroundStyle(campMuted).frame(width: 28, height: 28) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("More actions").accessibilityLabel("Plan actions for \(session.title)")
             }
         } models: {
             VStack(spacing: 0) {
@@ -164,6 +167,7 @@ struct SharedPlanningCard: View {
                 CampCardOpenAction(title: ticket?.implementation == nil ? "Open plan" : "Open chat", action: open).accessibilityHidden(true)
             }
         }
+        .contextMenu { menu }
     }
 }
 

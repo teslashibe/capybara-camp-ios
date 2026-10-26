@@ -1800,15 +1800,9 @@ struct SessionCard: View {
                 CampCardProvider(provider: session.provider, label: session.displayProvider).allowsHitTesting(false)
                 if session.isCloud && store.cloudSessions[session.id]?.shared == true { Image(systemName: "person.2").font(.system(size: 9)).foregroundStyle(campMuted).help("Shared Camp session") }
                 Spacer()
-                Menu {
-                    StageMoveItems(store: store, session: session)
-                    Divider()
-                    ProjectAssignmentMenu(store:store,session:session)
-                    if store.planning.ticket(session.id) != nil { Button("Save to Camp", systemImage: "icloud.and.arrow.up") { store.planPromotionSheet = session } }
-                    if !session.isCloud && !session.isSharedPlan && session.provider != "Planning" { Button("Permissions…") { store.permissionSheet = session } }
-                    if let local = store.shareSource(session) { Divider(); Button("Share with Camp…") { store.shareSheet = local } }
-                } label: { CampIconLabel(symbol: "ellipsis").foregroundStyle(campMuted) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Move \(session.title)")
+                Menu { SessionCardMenu(store: store, session: session) } label: { CampIconLabel(symbol: "ellipsis").foregroundStyle(campMuted) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("More actions").accessibilityLabel("Actions for \(session.title)")
             }
         } models: {
             ModelMenu(store: store, session: session).frame(maxWidth: .infinity, alignment: .leading)
@@ -1835,7 +1829,36 @@ struct SessionCard: View {
                 ExecutionLocationButton(store:store,session:session)
             }
         }
-            .contextMenu { StageMoveItems(store: store, session: session) }
+            .contextMenu { SessionCardMenu(store: store, session: session) }
+    }
+}
+
+// What a session card's ··· menu and right-click menu offer, in order. Both
+// menus render this one list, so they can't drift apart.
+enum SessionCardAction: Hashable { case open, stages, project, saveToCamp, permissions, share }
+extension CampStore {
+    func sessionCardActions(_ s: CampSession) -> [SessionCardAction] {
+        var actions: [SessionCardAction] = [.open, .stages, .project]
+        if planning.ticket(s.id) != nil { actions.append(.saveToCamp) }
+        if !s.isCloud && !s.isSharedPlan && s.provider != "Planning" { actions.append(.permissions) }
+        if shareSource(s) != nil { actions.append(.share) }
+        return actions
+    }
+}
+struct SessionCardMenu: View {
+    @ObservedObject var store: CampStore
+    let session: CampSession
+    var body: some View {
+        ForEach(store.sessionCardActions(session), id: \.self) { action in
+            switch action {
+            case .open: Button("Open chat") { store.open(session) }
+            case .stages: Divider(); StageMoveItems(store: store, session: session); Divider()
+            case .project: ProjectAssignmentMenu(store: store, session: session)
+            case .saveToCamp: Button("Save to Camp", systemImage: "icloud.and.arrow.up") { store.planPromotionSheet = session }
+            case .permissions: Button("Permissions…") { store.permissionSheet = session }
+            case .share: if let local = store.shareSource(session) { Divider(); Button("Share with Camp…") { store.shareSheet = local } }
+            }
+        }
     }
 }
 

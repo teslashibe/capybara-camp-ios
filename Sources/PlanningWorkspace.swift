@@ -182,16 +182,9 @@ struct PlanningCard: View {
                 HStack {
                     CampCardProvider(provider: "Planning").allowsHitTesting(false)
                     Spacer()
-                    Menu {
-                        Button("Open plan") { store.open(plan.session) }
-                        Button("Save to Camp", systemImage: "icloud.and.arrow.up") { store.planPromotionSheet = plan.session }
-                        ProjectAssignmentMenu(store:store,session:plan.session)
-                        Button("Start new revision") {
-                            if plan.current.stopsWork { confirming = .restart } else { planning.restart(id); store.open(plan.session) }
-                        }.disabled(plan.current.editable)
-                        Button("Cancel planning") { confirming = .cancel }.disabled(!plan.current.stopsWork)
-                    } label: { CampIconLabel(symbol: "ellipsis").foregroundStyle(campMuted) }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Plan actions for \(plan.title)")
+                    Menu { menu(plan) } label: { CampIconLabel(symbol: "ellipsis").foregroundStyle(campMuted) }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .help("More actions").accessibilityLabel("Plan actions for \(plan.title)")
                 }
             } models: {
                 VStack(spacing: 0) {
@@ -215,9 +208,20 @@ struct PlanningCard: View {
                     CampCardOpenAction(title: "Open plan") { store.openPlan(plan.session) }.accessibilityHidden(true)
                 }
             }
+            .contextMenu { menu(plan) }
             .planningConfirmation($confirming, running: plan.current.runningTurns, paused: plan.current.state == "paused",
                 restart: { planning.restart(id); store.open(plan.session) }, cancel: { planning.cancel(id) })
         }
+    }
+    // The ··· menu and the right-click menu offer the same actions.
+    @ViewBuilder private func menu(_ plan: LocalPlan) -> some View {
+        Button("Open plan") { store.openPlan(plan.session) }
+        Button("Save to Camp", systemImage: "icloud.and.arrow.up") { store.planPromotionSheet = plan.session }
+        ProjectAssignmentMenu(store:store,session:plan.session)
+        Button("Start new revision") {
+            if plan.current.stopsWork { confirming = .restart } else { planning.restart(id); store.open(plan.session) }
+        }.disabled(plan.current.editable)
+        Button("Cancel planning") { confirming = .cancel }.disabled(!plan.current.stopsWork)
     }
 }
 

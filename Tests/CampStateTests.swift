@@ -94,6 +94,8 @@ private struct NoPromotionWork: CampPublishingTransport {
         store.move("untrusted-drop", .attention)
         precondition(store.stages["untrusted-drop"] == nil)
         precondition(Stage.manual == [.ready, .done] && store.canMoveStage(a))
+        // One action list backs a session card's ··· menu and its right-click menu.
+        precondition(store.sessionCardActions(a) == [.open, .stages, .project, .permissions, .share])
         store.conversations[a.id] = LocalConversation(session: a, history: [], prompt: "fixture")
         precondition(!store.canMoveStage(a), "A running turn owns its card's column")
         precondition(store.sessionCount("active") == 1)
@@ -253,6 +255,8 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(CloudPlanningExecution(session: visible)?.location == "local")
         store.applyCloud([visible, historyCopy], projects: [])
         precondition(store.sessions.contains { $0.id == "camp:" + visible.id })
+        precondition(store.sessionCardActions(store.sessions.first { $0.id == "camp:" + visible.id }!) == [.open, .stages, .project],
+            "A Camp session's menus offer no local permissions or share")
         precondition(!store.sessions.contains { $0.id == "camp:" + history.id }, "Archived source became an ordinary board or recent-session card")
         precondition(store.cloudSessions["camp:" + history.id]?.isHistoryOnly == true, "Archived history lost its access/provenance record")
         let localPlanID = store.planning.create(planners: [.init(session: a, model: "fixture-model", tuning: .init())], mode: .single)!
