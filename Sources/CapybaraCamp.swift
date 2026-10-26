@@ -18,9 +18,23 @@ struct CampSession: Codable, Identifiable, Equatable, Sendable {
     var model: String = ""
     var effort: String? = nil
     var speed: String? = nil
+    // Claude's session-wide Ultracode mode; it runs at the session's effort.
+    var ultracode: Bool? = nil
     // Set by the helper for a Camp-managed model provider profile.
     var backend: ModelProviderBackend? = nil
     var project: String { URL(fileURLWithPath: cwd).lastPathComponent }
+    // A read that found nothing keeps what an earlier read found. Ultracode
+    // modifies effort, so a read with an effort settles it.
+    func keepingSettings(of old: CampSession) -> CampSession {
+        var s = self
+        if s.model.isEmpty { s.model = old.model }
+        if (s.effort ?? "").isEmpty {
+            s.effort = old.effort
+            if s.ultracode != true { s.ultracode = old.ultracode }
+        }
+        if (s.speed ?? "").isEmpty { s.speed = old.speed }
+        return s
+    }
     var isSharedPlan: Bool { id.hasPrefix("camp-plan:") || id.hasPrefix("camp-plan-draft:") }
     var isCloud: Bool { (id.hasPrefix("camp:") || isSharedPlan) && root.isEmpty }
     var isPlan: Bool { id.hasPrefix("plan:") || isSharedPlan }
@@ -69,11 +83,13 @@ struct LiveState: Codable, Equatable {
     let pid: Int
     var effort: String? = nil
     var speed: String? = nil
+    var ultracode: Bool? = nil
 }
 struct ReportedModelSettings: Equatable {
     var model: String? = nil
     var effort: String? = nil
     var speed: String? = nil
+    var ultracode: Bool? = nil
 }
 struct ModelOption: Codable, Identifiable, Equatable {
     let id: String
@@ -793,7 +809,23 @@ final class TranscriptWatch {
         }
         let native = localSource(for: s.id) ?? s
         guard let live = activityFor(native), ["running", "waiting"].contains(live.state) else { return nil }
-        return ReportedModelSettings(model: live.model.isEmpty ? nil : live.model, effort: live.effort, speed: live.speed)
+        return ReportedModelSettings(model: live.model.isEmpty ? nil : live.model, effort: live.effort, speed: live.speed, ultracode: live.ultracode)
+    }
+    // What the session itself runs with: a running turn's reported values, else
+    // the last ones the helper read. Camp's next-reply choice never counts, and
+    // an unknown value stays nil.
+    func sessionSettings(_ s: CampSession) -> ReportedModelSettings? {
+        let native = localSource(for: s.id) ?? s
+        let nonEmpty = { (value: String?) in value.flatMap { $0.isEmpty ? nil : $0 } }
+        var result = ReportedModelSettings(model: nonEmpty(native.model), effort: nonEmpty(native.effort), speed: nonEmpty(native.speed), ultracode: native.ultracode == true ? true : nil)
+        if let reported = reportedSettings(s) {
+            result.model = nonEmpty(reported.model) ?? result.model
+            result.speed = nonEmpty(reported.speed) ?? result.speed
+            if let effort = nonEmpty(reported.effort) { result.effort = effort; result.ultracode = reported.ultracode == true ? true : nil }
+            // Camp's own replies run without Ultracode.
+            if conversation(s) != nil { result.ultracode = nil }
+        }
+        return result == ReportedModelSettings() ? nil : result
     }
     func selectModel(_ s: CampSession, _ model: String) {
         guard conversation(s) == nil else { return }
@@ -962,9 +994,10 @@ final class TranscriptWatch {
         var indexes = Dictionary(uniqueKeysWithValues: sessions.enumerated().map { ($0.element.id, $0.offset) })
         for item in result.sessions {
             if let index = indexes[item.id] {
-                if sessions[index].title != item.title || sessions[index].model != item.model || sessions[index].effort != item.effort || sessions[index].speed != item.speed {
+                let item = item.keepingSettings(of: sessions[index])
+                if sessions[index].title != item.title || sessions[index].model != item.model || sessions[index].effort != item.effort || sessions[index].speed != item.speed || sessions[index].ultracode != item.ultracode {
                     sessions[index].title = item.title; sessions[index].model = item.model
-                    sessions[index].effort = item.effort; sessions[index].speed = item.speed
+                    sessions[index].effort = item.effort; sessions[index].speed = item.speed; sessions[index].ultracode = item.ultracode
                 }
             }
             else { indexes[item.id] = sessions.count; sessions.append(item) }
@@ -1041,7 +1074,10 @@ final class TranscriptWatch {
         // A temporary read failure must not remove chats or interrupt the open one.
         let retained = sessions.filter { !$0.isCloud && !importedIDs.contains($0.id) &&
             ($0.isPlan || failedRoots.contains($0.root) || $0.id == selectedID || conversations[$0.id] != nil) }
-        let updated = (result.sessions + retained + sessions.filter(\.isCloud)).sorted { $0.updated > $1.updated }
+        // Nor may a scan that read no settings wipe ones live activity filled in.
+        let previous = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let imported = result.sessions.map { item in previous[item.id].map { item.keepingSettings(of: $0) } ?? item }
+        let updated = (imported + retained + sessions.filter(\.isCloud)).sorted { $0.updated > $1.updated }
         let indexChanged = sessions != updated || sources != result.sources
         if sessions != updated { sessions = updated }
         var updatedSources = result.sources
@@ -2175,10 +2211,13 @@ struct ModelMenu: View {
     var expanded = false
     static func effortName(_ value: String) -> String { ModelSettingsMenu.effortName(value) }
     static func speedName(_ value: String) -> String { ModelSettingsMenu.speedName(value) }
-    var body: some View {
+    var body: some View { settings }
+    var settings: ModelSettingsMenu {
         ModelSettingsMenu(provider: session.provider, title: session.title, sessionModel: session.model,
             modelLabel: store.modelLabel(session), models: store.availableModels(session), caps: store.capabilities(session),
-            choice: store.tuning(session), locked: store.conversation(session) != nil, reported: store.reportedSettings(session), expanded: expanded, backend: session.backend,
+            choice: store.tuning(session), locked: store.conversation(session) != nil, reported: store.reportedSettings(session),
+            sessionSettings: store.sessionSettings(session) ?? ReportedModelSettings(), inheritsModel: store.modelChoices[session.id] == nil,
+            expanded: expanded, backend: session.backend,
             selectModel: { store.selectModel(session, $0) }, tune: { store.tune(session, effort: $0, speed: $1) })
     }
 }
@@ -2192,6 +2231,10 @@ struct ModelSettingsMenu: View {
     let choice: ModelTuning
     let locked: Bool
     var reported: ReportedModelSettings? = nil
+    // What the session itself runs with. When set, the card shows it instead of
+    // the choice, and an empty choice is named after it.
+    var sessionSettings: ReportedModelSettings? = nil
+    var inheritsModel = false
     var expanded = false
     var planningRow = false
     var context = "Model for the next Camp reply"
@@ -2202,14 +2245,51 @@ struct ModelSettingsMenu: View {
     var showsSpeed: Bool { backend == nil || caps.speeds.contains { $0 != "standard" } }
     // Nor do its models without reasoning levels have an effort to choose.
     var showsEffort: Bool { backend == nil || !caps.efforts.isEmpty }
-    private var tuningParts: [String] { (showsEffort ? ["\(effortTitle) effort"] : []) + (showsSpeed ? [speedTitle] : []) }
-    private var spokenSettings: String { ([displayedModel] + tuningParts).joined(separator: ", ") }
-    var effortTitle: String { reported.map { $0.effort.map(Self.effortName) ?? "Not reported" } ?? Self.effortName(choice.effort) }
+    // The card names what the session runs with, or what a saved request or
+    // planner chose; Camp's next-reply choice never reaches a session's card.
+    var cardText: String {
+        let shown = sessionSettings ?? reported ?? ReportedModelSettings(effort: choice.effort, speed: choice.speed)
+        return Self.settingsText(effort: showsEffort ? shown.effort ?? "" : "", speed: showsSpeed ? shown.speed ?? "" : "", ultracode: shown.ultracode == true)
+    }
+    // Unknown and unchosen values are left out, and so is Standard speed.
+    static func settingsText(effort: String, speed: String, ultracode: Bool = false) -> String {
+        var parts = ultracode ? ["Ultracode"] : []
+        if !effort.isEmpty { parts.append(effortName(effort) + " effort") }
+        if speed == "fast" || speed == "ultrafast" { parts.append(speedName(speed)) }
+        return parts.joined(separator: " · ")
+    }
+    // A metadata line such as "Codex · sol · High effort", skipping empty parts.
+    static func settingsLine(_ names: [String], effort: String, speed: String) -> String {
+        (names + [settingsText(effort: effort, speed: speed)]).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+    // An empty choice follows the session: its own value when known.
+    private var inheritedEffort: String? {
+        guard let effort = sessionSettings?.effort, !effort.isEmpty else { return nil }
+        return (sessionSettings?.ultracode == true ? "Ultracode · " : "") + Self.effortName(effort)
+    }
+    private func inheritedTitle(_ value: String?) -> String {
+        guard sessionSettings != nil else { return "Default" }
+        return value.map { "\($0) · same as session" } ?? "Same as session"
+    }
+    private func inheritedEntry(_ value: String?) -> String {
+        guard sessionSettings != nil else { return "Default" }
+        return value.map { "Same as session · \($0)" } ?? "Same as session"
+    }
+    var effortTitle: String {
+        if let reported { return reported.effort.map(Self.effortName) ?? "Not reported" }
+        return choice.effort.isEmpty ? inheritedTitle(inheritedEffort) : Self.effortName(choice.effort)
+    }
     var speedTitle: String { reported.map { $0.speed.map(Self.speedName) ?? "Speed not reported" } ?? Self.speedName(choice.speed) }
     // A provider profile's catalog names its models; show that name, not the ID.
+    private func modelName(_ id: String) -> String { backend == nil ? id : models.first { $0.id == id }?.label ?? id }
     var displayedModel: String {
         guard reported == nil else { return reported?.model ?? "Model not reported" }
-        return backend == nil ? modelLabel : models.first { $0.id == modelLabel }?.label ?? modelLabel
+        guard inheritsModel, let sessionSettings else { return modelName(modelLabel) }
+        return inheritedTitle(sessionSettings.model.map(modelName))
+    }
+    var cardModel: String {
+        guard let sessionSettings else { return displayedModel }
+        return sessionSettings.model.map(modelName) ?? "Model not recorded"
     }
     static func effortName(_ value: String) -> String {
         switch value { case "": return "Default"; case "xhigh": return "Extra high"; default: return value.capitalized }
@@ -2239,13 +2319,13 @@ struct ModelSettingsMenu: View {
             if locked {
                 modelLabelView.accessibilityElement(children: .ignore)
                     .accessibilityLabel("Model settings for \(title)")
-                    .accessibilityValue("\(spokenSettings), current run")
+                    .accessibilityValue(([cardModel, cardText].filter { !$0.isEmpty }).joined(separator: ", ") + ", current run")
             } else { settingsMenu }
-            if !planningRow {
-                Text(tuningParts.joined(separator: " · "))
+            if !planningRow && !cardText.isEmpty {
+                Text(cardText)
                     .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
             }
-        }.help(([backend?.name ?? provider, displayedModel] + tuningParts).joined(separator: " · "))
+        }.help(([backend?.name ?? provider, cardModel, cardText]).filter { !$0.isEmpty }.joined(separator: " · "))
     }
     var settingsMenu: some View {
         Menu {
@@ -2253,7 +2333,7 @@ struct ModelSettingsMenu: View {
             modelOptions
             Divider()
             if showsEffort {
-                Menu("Effort · \(Self.effortName(choice.effort))") {
+                Menu("Effort · \(choice.effort.isEmpty ? inheritedTitle(inheritedEffort) : Self.effortName(choice.effort))") {
                     effortOptions
                 }
             }
@@ -2267,10 +2347,11 @@ struct ModelSettingsMenu: View {
         }
         .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
         .disabled(locked).accessibilityLabel("Model settings for \(title)")
-        .accessibilityValue(spokenSettings)
+        .accessibilityValue(([cardModel, cardText].filter { !$0.isEmpty }).joined(separator: ", "))
     }
     private var modelEntries: [CampMenuEntry] {
-        var result = [CampMenuEntry(title: "Use session model", action: { selectModel("") })]
+        var result = [sessionSettings == nil ? CampMenuEntry(title: "Use session model", action: { selectModel("") })
+            : CampMenuEntry(title: inheritedEntry(sessionSettings?.model.map(modelName)), checked: inheritsModel, action: { selectModel("") })]
         if !sessionModel.isEmpty && !models.contains(where: { $0.id == sessionModel && ($0.showInPicker || provider == "Claude") }) {
             result.append(CampMenuEntry(title: sessionModel, action: { selectModel(sessionModel) }))
         }
@@ -2286,18 +2367,20 @@ struct ModelSettingsMenu: View {
         return result
     }
     private func modelEntry(_ option: ModelOption) -> CampMenuEntry {
-        CampMenuEntry(title: option.label, checked: option.id == modelLabel, action: { selectModel(option.id) })
+        CampMenuEntry(title: option.label, checked: !inheritsModel && option.id == modelLabel, action: { selectModel(option.id) })
     }
-    private var effortEntries: [CampMenuEntry] {
+    var effortEntries: [CampMenuEntry] {
         var result = [CampMenuEntry(title: "More reasoning can take longer and use more tokens"),
-            CampMenuEntry(title: "Default", checked: choice.effort.isEmpty, action: { tune("", nil) })]
+            CampMenuEntry(title: inheritedEntry(inheritedEffort), checked: choice.effort.isEmpty, action: { tune("", nil) })]
         result += caps.efforts.map { level in
             CampMenuEntry(title: Self.effortName(level), checked: choice.effort == level, action: { tune(level, nil) })
         }
         if caps.efforts.isEmpty { result.append(CampMenuEntry(title: "Effort is not advertised for this model")) }
+        // Camp's chat replies run without tools, so Ultracode has nothing to orchestrate.
+        if sessionSettings?.ultracode == true { result.append(CampMenuEntry(title: "Camp replies run without Ultracode")) }
         return result
     }
-    private var speedEntries: [CampMenuEntry] {
+    var speedEntries: [CampMenuEntry] {
         var result = [CampMenuEntry(title: "Faster modes can use more allowance or credits")]
         result += caps.speeds.map { speed in
             CampMenuEntry(title: Self.speedName(speed), checked: choice.speed == speed, action: { tune(nil, speed) })
@@ -2329,7 +2412,7 @@ struct ModelSettingsMenu: View {
     private var modelLabelView: some View {
         HStack(spacing: 5) {
             if !planningRow { ProviderMark(provider: provider, size: 13, muted: true) }
-            Text(displayedModel).font(.system(size: 10)).foregroundStyle(campInk).lineLimit(1)
+            Text(cardModel).font(.system(size: 10)).foregroundStyle(campInk).lineLimit(1)
         }.frame(minHeight: 24)
     }
 }
