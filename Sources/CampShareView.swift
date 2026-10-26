@@ -72,7 +72,7 @@ struct CampShareView: View {
             do {
                 try await sharing.configure(local: session, projectId: project, shared: shared, allowRequests: allowRequests && !providerProfile, adopt: adopt)
                 // The sheet closes, so say in the window that sharing stopped.
-                if stopping { store.banner = "Stopped sharing “\(session.title)”" }
+                if stopping { store.showBanner("Stopped sharing “\(session.title)”", tone: .success) }
                 dismiss()
             }
             catch { self.error = error.localizedDescription }
