@@ -838,3 +838,22 @@ passed strict bundle verification. Logs: `build/attachment-preview-final.log`,
 Cloud previews still require the final integrated multi-user UI walkthrough.
 This focused pass does not close the full screen, keyboard, pointer, performance
 or release acceptance gates.
+
+## Board card interaction, October 25
+
+A board card's surface is now one Open button behind its content, with the
+model menu, the ··· menu and the footer buttons in front of it. A scratch
+harness hosted a real `SessionCard` in a window with a temporary store and sent
+it in-process mouse events. Clicks on the title, project line, provider label,
+status row, effort line, footer gaps and padding opened the chat. The ··· and
+model menus opened their own menus without opening the card, and the Run on
+button opened its sheet. With a live subagent the footer showed "1 subagent",
+which opened the chat with the subagent list requested, and Show subagents
+joined the ··· menu. A drag from the title area started a card drag without
+opening it.
+
+Synthetic events can't settle right-click, a completed drop, the pointer cursor
+or VoiceOver: SwiftUI buttons fire on synthetic right-clicks, tap gestures
+skip synthetic left clicks, and the harness process has no accessibility tree.
+Those still need a pass in the running app. `CampStateTests` covers the drop rules, the
+match between drops and the stage menu, and the shared card menu.

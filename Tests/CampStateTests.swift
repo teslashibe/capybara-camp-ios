@@ -94,6 +94,46 @@ private struct NoPromotionWork: CampPublishingTransport {
         store.move("untrusted-drop", .attention)
         precondition(store.stages["untrusted-drop"] == nil)
         precondition(Stage.manual == [.ready, .done] && store.canMoveStage(a))
+        // One action list backs a session card's ··· menu and its right-click menu.
+        precondition(store.sessionCardActions(a) == [.open, .stages, .project, .permissions, .share])
+        // Subagents shows on a card, and in its menus, only once it has some,
+        // and opens the chat on the subagent list.
+        let cards = CampStore(stateDirectory: root.appendingPathComponent("cards"))
+        cards.sessions = [a, b]
+        precondition(cards.subagentCount(a) == 0)
+        let helper = ChildSession(id: "helper", sessionID: "h", name: "Explorer", phase: "", workflow: "", status: "running", model: "", path: "", updated: 1)
+        cards.applyActivity(ActivityResult(activity: [LiveState(id: a.id, sourceID: a.sourceID, state: "running", model: "", children: [helper], owner: "Codex", pid: 1)], sessions: [], models: [:], errors: [:]))
+        precondition(cards.subagentCount(a) == 1 && cards.sessionCardActions(a) == [.open, .subagents, .stages, .project, .permissions, .share])
+        cards.loadChildren(a)
+        cards.applyActivity(ActivityResult(activity: [], sessions: [], models: [:], errors: [:]))
+        precondition(cards.subagentCount(a) == 1, "A finished session keeps the count its list last showed")
+        cards.openSubagents(a)
+        precondition(cards.selectedID == a.id && cards.view == "Chat" && cards.revealSubagents)
+        cards.open(b)
+        precondition(!cards.revealSubagents, "Opening a card must not open its subagent list")
+        // A column takes a dropped card exactly when the card's menus offer that move.
+        let drops = CampStore(stateDirectory: root.appendingPathComponent("drops"))
+        drops.sessions = [a, b]
+        let planCard = CampSession(id: "plan:fixture", sessionID: "fixture", provider: "Planning", sourceID: "planning", sourceLabel: "Plan", root: "", title: "Plan", cwd: "/tmp", updated: 1, path: "", accountID: "", archived: false)
+        let campPlan = CampSession(id: "camp-plan:fixture", sessionID: "fixture", provider: "Planning", sourceID: "camp", sourceLabel: "Camp", root: "", title: "Camp plan", cwd: "", updated: 1, path: "", accountID: "", archived: false)
+        func menuMatchesDrops(_ session: CampSession) -> Bool {
+            Stage.allCases.allSatisfy { stage in
+                (drops.stageMoveBlock(session, to: stage) == nil) == StageMoveItems.options(drops, session).contains { $0.stage == stage && $0.enabled }
+            }
+        }
+        precondition(drops.stageMoveBlock(a, to: .ready) == .current && drops.stageMoveBlock(a, to: .done) == nil && drops.stageMoveBlock(b, to: .ready) == nil)
+        precondition(drops.stageMoveBlock(a, to: .progress) == .automatic && drops.stageMoveBlock(a, to: .attention) == .automatic)
+        precondition(drops.stageMoveBlock(planCard, to: .done) == .planning && drops.stageMoveBlock(campPlan, to: .done) == .planning && !drops.canChooseStage(campPlan))
+        precondition([a, b, planCard, campPlan].allSatisfy(menuMatchesDrops), "Dropping and the stage menu disagree")
+        precondition(!drops.dropCard("Fix search", on: .done) && !drops.dropCard(CampStore.cardDragPrefix + "missing", on: .done), "Text from elsewhere moved a card")
+        precondition(!drops.dropCard(CampStore.cardDragPrefix + a.id, on: .attention) && drops.stage(a) == .ready)
+        drops.draggedCard = a
+        precondition(drops.dropCard(CampStore.cardDragPrefix + a.id, on: .done) && drops.stage(a) == .done && drops.draggedCard == nil)
+        precondition(CampStore(stateDirectory: root.appendingPathComponent("drops")).stages[a.id] == .done, "A dropped card's column was not saved")
+        drops.conversations[a.id] = LocalConversation(session: a, history: [], prompt: "fixture")
+        precondition(drops.stageMoveBlock(a, to: .ready) == .running && menuMatchesDrops(a) && !StageMoveItems.options(drops, a).contains { $0.enabled })
+        precondition(!drops.dropCard(CampStore.cardDragPrefix + a.id, on: .ready) && drops.stages[a.id] == .done, "A running turn's card moved")
+        precondition(drops.banner == StageMoveBlock.running.reason && drops.bannerTone == .info, "A refused drop must say why")
         store.conversations[a.id] = LocalConversation(session: a, history: [], prompt: "fixture")
         precondition(!store.canMoveStage(a), "A running turn owns its card's column")
         precondition(store.sessionCount("active") == 1)
@@ -306,6 +346,8 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(CloudPlanningExecution(session: visible)?.location == "local")
         store.applyCloud([visible, historyCopy], projects: [])
         precondition(store.sessions.contains { $0.id == "camp:" + visible.id })
+        precondition(store.sessionCardActions(store.sessions.first { $0.id == "camp:" + visible.id }!) == [.open, .stages, .project],
+            "A Camp session's menus offer no local permissions or share")
         precondition(!store.sessions.contains { $0.id == "camp:" + history.id }, "Archived source became an ordinary board or recent-session card")
         precondition(store.cloudSessions["camp:" + history.id]?.isHistoryOnly == true, "Archived history lost its access/provenance record")
         let localPlanID = store.planning.create(planners: [.init(session: a, model: "fixture-model", tuning: .init())], mode: .single)!

@@ -89,9 +89,17 @@ not prove that each of those accounts is currently signed in.
 
 ### Board and chat
 
-Click a card to open chat. Send with **Command–Return**. During a local Camp
-reply, **Command–Return** steers it and **Command–Shift–Return** queues the next
-prompt. Local queues stay paused after a restart until you resume them.
+Click anywhere on a card to open it, or Tab to it and press Space or Return.
+The model menu, the **···** menu and the buttons along the bottom still work
+on their own. Right-click a card for the same actions as its **···** menu.
+Drag a card to **Ready** or **Done** to move it. **In progress** and **Needs
+you** follow the session, and a card can't move while a turn runs; a column
+that won't take a card says why. Once Camp has seen a session's subagents, its
+card shows the count, such as **3 subagents**, and clicking it opens the chat
+on that list.
+
+Send with **Command–Return**. During a local Camp reply, **Command–Return**
+steers it and **Command–Shift–Return** queues the next prompt. Local queues stay paused after a restart until you resume them.
 
 New, renamed and archived sessions appear as Codex and Claude save them,
 usually within a fraction of a second; the first read of a large library takes

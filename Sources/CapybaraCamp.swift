@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Darwin
+import UniformTypeIdentifiers
 
 struct CampSession: Codable, Identifiable, Equatable, Sendable {
     let id: String
@@ -166,6 +167,26 @@ enum Stage: String, CaseIterable, Codable {
     static let manual: [Stage] = [.ready, .done]
     var color: Color {
         switch self { case .ready: return Color(hex: 0x91856F); case .progress: return Color(hex: 0x62816B); case .attention: return Color(hex: 0xC18549); case .done: return Color(hex: 0x77969C) }
+    }
+}
+// Why a card can't move to a board column. The card's menus, the chat's
+// column menu and drag and drop all ask the same question.
+enum StageMoveBlock: Equatable {
+    case planning, current, running, automatic
+    // What a column says while a card it won't take is dragged over it.
+    var reason: String? {
+        switch self {
+        case .planning: return "Plans move as their planning runs"
+        case .current: return nil
+        case .running: return "Status updates automatically while a turn runs"
+        case .automatic: return "Sessions move here on their own"
+        }
+    }
+    static func check(from current: Stage, to stage: Stage, choosable: Bool, locked: Bool) -> StageMoveBlock? {
+        if !choosable { return .planning }
+        if stage == current { return .current }
+        if locked { return .running }
+        return Stage.manual.contains(stage) ? nil : .automatic
     }
 }
 private struct SessionStateSnapshot {
@@ -421,6 +442,13 @@ final class TranscriptWatch {
     @Published var subagentsParent: CampSession?
     @Published var children: [ChildSession] = []
     @Published var childrenLoading = false
+    // Subagents each session showed when its list last loaded, for the board's
+    // Subagents control. Set alongside `children`, which already republishes.
+    private(set) var subagentCounts: [String: Int] = [:]
+    // Set by a card's Subagents control so the chat opens on the subagent list.
+    @Published var revealSubagents = false
+    // The card being dragged, so columns can say whether they take it before the drop.
+    var draggedCard: CampSession?
     private var childrenRequestID = UUID()
     private var childrenTask:Task<Void,Never>?
     private var observing = false
@@ -1119,12 +1147,12 @@ final class TranscriptWatch {
                     if let cloudChildReader {result=try await cloudChildReader(remote)} else {
                         result=try await cloud.childHistories(session:remote,onCached:{[weak self] saved in
                             guard let self,self.childrenRequestID==requestID,self.subagentsParent?.id==s.id else{return}
-                            self.children=saved.displayChildren
+                            self.children=saved.displayChildren;self.subagentCounts[s.id]=saved.displayChildren.count
                         })
                     }
                     guard childrenRequestID==requestID,subagentsParent?.id==s.id else{return}
                     guard result.valid(parent:remote.id) else{throw CampCloudError.invalidResponse}
-                    children=result.displayChildren
+                    children=result.displayChildren;subagentCounts[s.id]=children.count
                     if result.cachedAt != nil {showBanner("Offline · Showing saved subagents",tone:.info)}
                     else if banner=="Offline · Showing saved subagents" {banner=""}
                 } catch {if childrenRequestID==requestID{
@@ -1135,19 +1163,46 @@ final class TranscriptWatch {
             return
         }
         if s.provider == "Codex", let live = activityFor(s) {
-            children = live.children; childrenLoading = false; return
+            children = live.children; subagentCounts[s.id] = children.count; childrenLoading = false; return
         }
         childrenTask=Task {
             defer {if childrenRequestID==requestID{childrenLoading = false;childrenTask=nil}}
             do {
                 let input = try JSONSerialization.data(withJSONObject: ["session": object(s), "live": activity[s.id]?.state == "running"])
                 let result = try decoder.decode(ChildrenResult.self, from: await Bridge.call("children", input: input))
-                if subagentsParent?.id == s.id,childrenRequestID==requestID { children = result.children }
+                if subagentsParent?.id == s.id,childrenRequestID==requestID { children = result.children; subagentCounts[s.id] = children.count }
             } catch {if childrenRequestID==requestID{banner = error.localizedDescription}}
         }
     }
+    // A card's subagents: the live ones while it runs, otherwise the count from
+    // the last time its list loaded. A count never seen reads as none.
+    func subagentCount(_ s: CampSession) -> Int {
+        if let live = activityFor(s)?.children, !live.isEmpty { return live.count }
+        return subagentCounts[(s.isCloud ? s : executionSource(s) ?? s).id] ?? 0
+    }
+    func openSubagents(_ s: CampSession) { open(s); revealSubagents = true }
     // A running turn owns the card's column until it finishes.
     func canMoveStage(_ s: CampSession) -> Bool { !isBusy(s) }
+    // Plans still planning follow their steps; people choose every other card's column.
+    func canChooseStage(_ s: CampSession) -> Bool { !s.isSharedPlan && s.provider != "Planning" }
+    func stageMoveBlock(_ s: CampSession, to stage: Stage) -> StageMoveBlock? {
+        StageMoveBlock.check(from: self.stage(s), to: stage, choosable: canChooseStage(s), locked: !canMoveStage(s))
+    }
+    // A dragged card carries its ID as text. A drop checks it against the
+    // menus' rules again, since a turn may have started mid-drag, and text
+    // dragged in from elsewhere does nothing.
+    static let cardDragPrefix = "capybara-camp-card:"
+    @discardableResult func dropCard(_ payload: String, on stage: Stage) -> Bool {
+        draggedCard = nil
+        guard payload.hasPrefix(Self.cardDragPrefix) else { return false }
+        let id = String(payload.dropFirst(Self.cardDragPrefix.count))
+        guard let session = sessions.first(where: { $0.id == id }) else { return false }
+        if let block = stageMoveBlock(session, to: stage) {
+            if let reason = block.reason { showBanner(reason, tone: .info) }
+            return false
+        }
+        move(id, stage); return true
+    }
     func move(_ id: String, _ stage: Stage) {
         guard let session = sessions.first(where: { $0.id == id }), !isBusy(session) else { return }
         if session.isPlan { planning.moveImplementation(id, stage: stage); return }
@@ -1331,6 +1386,7 @@ final class TranscriptWatch {
         await saveIndexNow()
     }
     func open(_ session: CampSession) {
+        if revealSubagents { revealSubagents = false }
         if cloud.live.sessionID.map({ "camp:" + $0 }) != session.id { cloud.live.stop() }
         sharedPlanResult = nil
         reviewingPlan = nil
@@ -1994,10 +2050,16 @@ struct BoardColumn: View {
     @ObservedObject var store: CampStore
     let stage: Stage
     @State private var count = 50
+    // A card dragged over this column: it lands here, or the column says why not.
+    @State private var drop: BoardDrop?
     var items: [CampSession] { store.boardSessions(stage) }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack { Circle().fill(stage.color).frame(width: 7, height: 7); Text(stage.rawValue).font(.system(size: 12, weight: .semibold)); Text(items.count.formatted()).font(.system(size: 10)).foregroundStyle(campMuted); Spacer() }.padding(.horizontal, 4)
+            if case .blocked(let reason) = drop {
+                Label(reason, systemImage: "lock").font(.system(size: 11)).foregroundStyle(campMuted)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+            }
             ScrollView {
                 LazyVStack(spacing: 10) {
                     ForEach(items.prefix(count)) { s in
@@ -2009,7 +2071,40 @@ struct BoardColumn: View {
                     if items.isEmpty && !store.filtered.isEmpty { VStack(spacing: 10) { Image(systemName: stage == .done ? "leaf" : "tray"); Text("Room for another capybara").font(.system(size: 11)) }.foregroundStyle(campMuted).padding(.vertical, 35).frame(maxWidth: .infinity) }
                 }.padding(2)
             }
-        }.padding(12).frame(width: 245).frame(maxHeight: .infinity).background(Color(hex: 0xEEEDE5).opacity(0.75)).clipShape(RoundedRectangle(cornerRadius: 14))
+        }.padding(12).frame(width: 245).frame(maxHeight: .infinity)
+            .background(drop == .accepted ? stage.color.opacity(0.14) : Color(hex: 0xEEEDE5).opacity(0.75)).clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay { if drop == .accepted { RoundedRectangle(cornerRadius: 14).strokeBorder(stage.color.opacity(0.8), lineWidth: 1.5).allowsHitTesting(false) } }
+            .onDrop(of: [.plainText], delegate: BoardColumnDrop(store: store, stage: stage, drop: $drop))
+    }
+}
+enum BoardDrop: Equatable { case accepted, blocked(String) }
+// While a card hovers, the column checks it against the menus' rules and shows
+// whether it will land; the drop itself goes through the same check.
+struct BoardColumnDrop: DropDelegate {
+    let store: CampStore
+    let stage: Stage
+    @Binding var drop: BoardDrop?
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.plainText]) }
+    func dropEntered(info: DropInfo) {
+        guard let card = store.draggedCard else { drop = nil; return }
+        if let block = store.stageMoveBlock(card, to: stage) { drop = block.reason.map(BoardDrop.blocked) } else { drop = .accepted }
+    }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        switch drop {
+        case .accepted: return DropProposal(operation: .move)
+        case .blocked: return DropProposal(operation: .forbidden)
+        case nil: return DropProposal(operation: .cancel)
+        }
+    }
+    func dropExited(info: DropInfo) { drop = nil }
+    func performDrop(info: DropInfo) -> Bool {
+        drop = nil
+        guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
+        _ = provider.loadObject(ofClass: NSString.self) { [store, stage] value, _ in
+            guard let payload = value as? String else { return }
+            Task { @MainActor in store.dropCard(payload, on: stage) }
+        }
+        return true
     }
 }
 struct SessionCard: View {
@@ -2023,21 +2118,21 @@ struct SessionCard: View {
         guard let live else { return store.executionSession(session)?.executionLocation == "cloud" ? "Running in Cloud" : "Running in Camp" }
         return live.state == "running" ? "Running in \(live.owner)" : live.state == "idle" ? "Open in \(live.owner)" : "\(live.owner) · \(campStateLabel(live.state))"
     }
+    // The status row's words; the card's spoken status adds any queue.
+    var statusLine: String { running || live != nil ? statusText : store.stage(session).rawValue }
+    var spokenStatus: String {
+        let queued = store.queued(session).count
+        return queued == 0 ? statusLine : "\(statusLine), \(queued) queued"
+    }
     var body: some View {
-        CampTaskCard(store: store, session: session) {
+        CampTaskCard(store: store, session: session, spokenStatus: spokenStatus) {
             HStack {
-                CampCardProvider(provider: session.provider, label: session.displayProvider)
+                CampCardProvider(provider: session.provider, label: session.displayProvider).allowsHitTesting(false)
                 if session.isCloud && store.cloudSessions[session.id]?.shared == true { Image(systemName: "person.2").font(.system(size: 9)).foregroundStyle(campMuted).help("Shared Camp session") }
                 Spacer()
-                Menu {
-                    StageMoveItems(store: store, session: session)
-                    Divider()
-                    ProjectAssignmentMenu(store:store,session:session)
-                    if store.planning.ticket(session.id) != nil { Button("Save to Camp", systemImage: "icloud.and.arrow.up") { store.planPromotionSheet = session } }
-                    if !session.isCloud && !session.isSharedPlan && session.provider != "Planning" { Button("Permissions…") { store.permissionSheet = session } }
-                    if let local = store.shareSource(session) { Divider(); Button("Share with Camp…") { store.shareSheet = local } }
-                } label: { CampIconLabel(symbol: "ellipsis").foregroundStyle(campMuted) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Move \(session.title)")
+                Menu { SessionCardMenu(store: store, session: session) } label: { CampIconLabel(symbol: "ellipsis").foregroundStyle(campMuted) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("More actions").accessibilityLabel("Actions for \(session.title)")
             }
         } models: {
             ModelMenu(store: store, session: session).frame(maxWidth: .infinity, alignment: .leading)
@@ -2046,42 +2141,86 @@ struct SessionCard: View {
                 if running || live != nil {
                     HStack(spacing: 7) {
                         if waiting { Image(systemName: "hand.raised").frame(width: 12, height: 12) }
-                        else if running { ProgressView().controlSize(.mini).frame(width: 12, height: 12).accessibilityLabel("Session running") }
+                        else if running { ProgressView().controlSize(.mini).frame(width: 12, height: 12) }
                         else { Circle().fill(campGreen).frame(width: 5, height: 5) }
-                        Text(statusText).lineLimit(1)
+                        Text(statusLine).lineLimit(1)
                     }.foregroundStyle(campGreen).font(.system(size: 10))
                 } else {
                     Image(systemName: store.stage(session) == .done ? "checkmark" : "circle").font(.system(size: 7))
-                    Text(store.stage(session).rawValue)
+                    Text(statusLine)
                 }
                 Spacer(minLength: 0)
                 if !store.queued(session).isEmpty { Text("\(store.queued(session).count) queued").font(.system(size: 10)).foregroundStyle(campMuted) }
             }
         } actions: {
-            HStack { Button { store.open(session) } label: {
-                HStack { Label("Subagents", systemImage: "person.2"); Spacer() }.frame(minHeight: 28).contentShape(Rectangle())
-            }.buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(campMuted).help("Show subagents")
+            HStack(spacing: 6) {
+                let subagents = store.subagentCount(session)
+                if subagents > 0 {
+                    CampPlainButton { store.openSubagents(session) } label: {
+                        Label(subagents == 1 ? "1 subagent" : "\(subagents) subagents", systemImage: "person.2").lineLimit(1).fixedSize()
+                            .frame(minHeight: 28).contentShape(Rectangle())
+                    }.help("Show this session’s subagents")
+                }
+                Spacer(minLength: 4)
                 ExecutionLocationButton(store:store,session:session)
+                // The card itself is the Open button for VoiceOver.
+                CampCardOpenAction(title: "Open chat") { store.open(session) }.accessibilityHidden(true)
             }
         }
-            .contextMenu { StageMoveItems(store: store, session: session) }
+            .contextMenu { SessionCardMenu(store: store, session: session) }
+    }
+}
+
+// What a session card's ··· menu and right-click menu offer, in order. Both
+// menus render this one list, so they can't drift apart.
+enum SessionCardAction: Hashable { case open, subagents, stages, project, saveToCamp, permissions, share }
+extension CampStore {
+    func sessionCardActions(_ s: CampSession) -> [SessionCardAction] {
+        var actions: [SessionCardAction] = subagentCount(s) > 0 ? [.open, .subagents] : [.open]
+        actions += [.stages, .project]
+        if planning.ticket(s.id) != nil { actions.append(.saveToCamp) }
+        if !s.isCloud && !s.isSharedPlan && s.provider != "Planning" { actions.append(.permissions) }
+        if shareSource(s) != nil { actions.append(.share) }
+        return actions
+    }
+}
+struct SessionCardMenu: View {
+    @ObservedObject var store: CampStore
+    let session: CampSession
+    var body: some View {
+        ForEach(store.sessionCardActions(session), id: \.self) { action in
+            switch action {
+            case .open: Button("Open chat") { store.open(session) }
+            case .subagents: Button("Show subagents") { store.openSubagents(session) }
+            case .stages: Divider(); StageMoveItems(store: store, session: session); Divider()
+            case .project: ProjectAssignmentMenu(store: store, session: session)
+            case .saveToCamp: Button("Save to Camp", systemImage: "icloud.and.arrow.up") { store.planPromotionSheet = session }
+            case .permissions: Button("Permissions…") { store.permissionSheet = session }
+            case .share: if let local = store.shareSource(session) { Divider(); Button("Share with Camp…") { store.shareSheet = local } }
+            }
+        }
     }
 }
 
 // Stage choices for a session's menus: Ready and Done, the current one checked,
-// and no moves while a turn runs.
+// and no moves while a turn runs. Board columns take dropped cards on the same rules.
 struct StageMoveItems: View {
     @ObservedObject var store: CampStore
     let session: CampSession
     var prefix = "Move to "
+    // The stages the menu offers, each enabled only when a drop there would move the card.
+    static func options(_ store: CampStore, _ session: CampSession) -> [(stage: Stage, enabled: Bool)] {
+        let current = store.stage(session), choosable = store.canChooseStage(session), locked = !store.canMoveStage(session)
+        return Stage.manual.map { ($0, StageMoveBlock.check(from: current, to: $0, choosable: choosable, locked: locked) == nil) }
+    }
     var body: some View {
-        let current = store.stage(session), locked = !store.canMoveStage(session)
-        ForEach(Stage.manual, id: \.self) { stage in
-            Button { store.move(session.id, stage) } label: {
-                if stage == current { Label(prefix + stage.rawValue, systemImage: "checkmark") } else { Text(prefix + stage.rawValue) }
-            }.disabled(locked || stage == current)
+        let current = store.stage(session)
+        ForEach(Self.options(store, session), id: \.stage) { option in
+            Button { store.move(session.id, option.stage) } label: {
+                if option.stage == current { Label(prefix + option.stage.rawValue, systemImage: "checkmark") } else { Text(prefix + option.stage.rawValue) }
+            }.disabled(!option.enabled)
         }
-        if locked { Text("Status updates automatically while a turn runs") }
+        if !store.canMoveStage(session) { Text(StageMoveBlock.running.reason ?? "") }
         else if !Stage.manual.contains(current) { Text("Now in \(current.rawValue)") }
     }
 }
@@ -2129,6 +2268,7 @@ struct ChatView: View {
         nonmutating set { store.selectedChildID = newValue?.id }
     }
     @State private var subagentsExpanded = true
+    @FocusState private var subagentsFocused: Bool
     @State private var contextPicking = false
     @State private var contextQuery = ""
     // Follow new messages only while the reader is at the end of the chat.
@@ -2165,7 +2305,7 @@ struct ChatView: View {
                             Text("\(store.children.count)")
                         }.font(.system(size: 10)).foregroundStyle(campMuted).frame(height: 26).contentShape(Rectangle())
                     }.padding(.horizontal, 16).accessibilityLabel("Subagents, \(store.children.count)")
-                        .accessibilityValue(subagentsExpanded ? "Expanded" : "Collapsed")
+                        .accessibilityValue(subagentsExpanded ? "Expanded" : "Collapsed").focused($subagentsFocused)
                     if subagentsExpanded {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 5) {
@@ -2329,6 +2469,13 @@ struct ChatView: View {
         .onChange(of: store.children.map(\.id)) { _, ids in
             if let child = pickedChild, !ids.contains(child.id) { pickedChild = nil }
         }
+        .onAppear(perform: showRequestedSubagents)
+        .onChange(of: store.revealSubagents) { _, reveal in if reveal { showRequestedSubagents() } }
+    }
+    // A card's Subagents control opens the chat on the subagent list.
+    private func showRequestedSubagents() {
+        guard store.revealSubagents else { return }
+        store.revealSubagents = false; subagentsExpanded = true; subagentsFocused = true
     }
     private func composerPrompt(_ s: CampSession) -> String {
         if store.chatRunning(s) { return "Steer this turn · ⌘↩ to steer, ⇧⌘↩ to queue" }
@@ -2524,9 +2671,10 @@ struct ModelSettingsMenu: View {
                     .accessibilityLabel("Model settings for \(title)")
                     .accessibilityValue(([cardModel, cardText].filter { !$0.isEmpty }).joined(separator: ", ") + ", current run")
             } else { settingsMenu }
+            // A plain line: on a board card a click on it opens the card.
             if !planningRow && !cardText.isEmpty {
                 Text(cardText)
-                    .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
+                    .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1).allowsHitTesting(false)
             }
         }.help(([backend?.name ?? provider, cardModel, cardText]).filter { !$0.isEmpty }.joined(separator: " · "))
     }
