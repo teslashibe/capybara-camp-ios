@@ -389,10 +389,10 @@ func (a *App) runConversation(ctx context.Context, request conversationRequest, 
 			if err := acquire(session.Provider + ":" + session.Root + ":" + id); err != nil {
 				return err
 			}
-			// Camp's session and source ids, so the app can select the new
-			// session before the next scan finds it.
-			event["id"] = session.Provider + ":" + session.Root + ":" + id
-			event["sourceID"] = session.Provider + ":" + session.Root
+			// Cloud runners and the app's shared-work streams forward this
+			// event to Camp unchanged, and Camp accepts only the provider's
+			// id. The app derives Camp's ids, which name a local folder,
+			// from the session's source.
 		}
 		return emit(event)
 	}

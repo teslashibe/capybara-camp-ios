@@ -407,8 +407,10 @@ The `conversation` request gains these fields:
 | `newSession` with an empty `session.sessionID` | Starts a new Codex thread in `session.root` at `session.cwd` (both must exist) with `model` and `prompt`: `thread/start`, then `turn/start`, in chat or, with an approved execution context, implementation mode. A chat turn's `thread/start` carries no developer instructions. Claude still needs a UUID |
 
 For a new session the first event after the provider accepts the thread is
-`{"type":"session","sessionID":"<thread id>","id":"Codex:<root>:<thread id>","sourceID":"Codex:<root>"}`,
-so the app can select the session before the next scan finds it.
+`{"type":"session","sessionID":"<thread id>"}`. The app names the session
+`<source id>:<thread id>` itself, so it can select the session before the next
+scan finds it. The event carries nothing else because cloud runners and shared
+work on a Mac forward it to Camp unchanged, and Camp accepts only that shape.
 
 ## Not covered yet
 

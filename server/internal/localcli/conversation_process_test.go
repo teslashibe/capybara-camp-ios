@@ -285,6 +285,9 @@ func TestConversationRealProviderProcessesStreamAndApprove(t *testing.T) {
 						requireApprovalOK(t, json.NewEncoder(writer).Encode(map[string]any{"type": "approval", "id": event["id"], "allow": true}))
 					case "session":
 						created++
+						if len(event) != 2 {
+							t.Fatal("Cloud runners forward the session event unchanged, so it carries only the provider's id", event)
+						}
 						root, _ := filepath.EvalSymlinks(session.Root)
 						digest := sha256.Sum256([]byte(provider + ":" + root + ":" + str(event["sessionID"])))
 						path := filepath.Join(a.Config.Support, "run-"+hex.EncodeToString(digest[:])+".lock")

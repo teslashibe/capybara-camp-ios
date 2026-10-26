@@ -81,8 +81,8 @@ func TestProviderLaunchesUseTheProxyFlagsAndModel(t *testing.T) {
 			text = event
 		}
 	}
-	if session["sessionID"] != "created" || session["id"] != "Codex:"+root+":created" || session["sourceID"] != "Codex:"+root {
-		t.Fatal("A new session must report Camp's ids so the app can select it", session)
+	if len(session) != 2 || session["sessionID"] != "created" {
+		t.Fatal("A new session must report only the provider's id, the session event Camp accepts", session)
 	}
 	if settings["model"] != "fake/coder-1" || text["text"] != "proxied CAMP_OK" || str((*events)[len(*events)-1]["type"]) != "done" {
 		t.Fatal("The profile default model or the proxy path failed", *events)
