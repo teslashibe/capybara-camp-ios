@@ -112,6 +112,58 @@ import Foundation
             precondition(profileFiles.count==1,"Installer wrote provider-native state")
         }
     }
+    // A usage limit on one fixture Codex profile: the bundled helper moves the
+    // session to the other profile and the turn continues there. The fixture
+    // provider stands in for each account; no provider CLI runs.
+    @MainActor static func autoContinue(root: URL, repository: URL) async throws {
+        let homes = root.deletingLastPathComponent().appendingPathComponent("accounts")
+        let control = homes.appendingPathComponent("control"), trace = homes.appendingPathComponent("requests.jsonl")
+        let thread = UUID().uuidString.lowercased(), day = "sessions/2026/10/25"
+        let relative = day + "/rollout-2026-10-25T17-55-25-" + thread + ".jsonl"
+        for folder in ["control", "codex-a/" + day, "codex-b/sessions"] { try FileManager.default.createDirectory(at: homes.appendingPathComponent(folder), withIntermediateDirectories: true) }
+        let rollout = homes.appendingPathComponent("codex-a/" + relative)
+        try Data(("{\"type\":\"session_meta\",\"payload\":{\"id\":\"\(thread)\",\"cwd\":\"\(repository.path)\"}}\n" +
+            "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Earlier question\"}]}}\n").utf8).write(to: rollout)
+        for profile in ["codex-a", "codex-b"] { _ = try await Bridge.call("add-source", input: Data(homes.appendingPathComponent(profile).path.utf8)) }
+        let discovered = try JSONDecoder().decode(ProfileDiscovery.self, from: await Bridge.call("discover")).sources
+        guard let a = discovered.first(where: { $0.root == homes.appendingPathComponent("codex-a").resolvingSymlinksInPath().path }),
+              let b = discovered.first(where: { $0.root == homes.appendingPathComponent("codex-b").resolvingSymlinksInPath().path }) else { preconditionFailure("The fixture profiles weren't discovered") }
+        let store = CampStore(stateDirectory: homes.appendingPathComponent("state"), conversationProcess: { fixtureProcess("accounts", [control.path, trace.path]) })
+        let now = Date().timeIntervalSince1970
+        store.autoContinue.usageReader = { @MainActor profiles in profiles.map { ProfileUsage(provider: $0.provider, root: $0.root, sourceID: $0.id, signedIn: true, auth: "chatgpt", accountKey: "codex:" + URL(fileURLWithPath: $0.root).lastPathComponent, checkedAt: now) } }
+        let session = CampSession(id: a.id + ":" + thread, sessionID: thread, provider: "Codex", sourceID: a.id, sourceLabel: a.label, root: a.root,
+                                  title: "Fixture notes", cwd: repository.path, updated: 1, path: rollout.path, accountID: "", archived: false)
+        store.sources = [a, b]; store.sessions = [session]
+        // The first account records the prompt, then reports its weekly limit.
+        try Data(#"{"kind":"weekly","resetsAt":\#(Int(now) + 86400),"message":"You’ve hit your usage limit.","source":"error","record":true}"#.utf8).write(to: control.appendingPathComponent("codex-a.limit"))
+        try Data().write(to: control.appendingPathComponent("hold"))
+        store.selectedID = session.id; store.draft = "Write the notes"; store.send()
+        let moved = b.id + ":" + thread
+        for _ in 0..<1500 where !(store.autoContinue.moves.first?.phase == "committed" && store.conversations[moved]?.accepted == true) { try await Task.sleep(for: .milliseconds(10)) }
+        let move = store.autoContinue.moves.first
+        precondition(move?.phase == "committed" && move?.to == moved && move?.recorded == true && move?.hadOutput == false, "The bundled helper didn't move the session: \(String(describing: move))")
+        let copy = homes.appendingPathComponent("codex-b/" + relative)
+        let original = try Data(contentsOf: rollout), copied = try Data(contentsOf: copy)
+        precondition(copied == original, "The rollout didn't arrive at the same path in the other profile")
+        precondition(store.visibleSessions.map(\.id) == [moved] && store.selectedID == moved && store.isBusy(store.selected!))
+        let sent = requests(trace)
+        precondition(sent.count == 2 && (sent[1]["session"] as? [String: Any])?["root"] as? String == b.root && (sent[1]["session"] as? [String: Any])?["path"] as? String == copy.path)
+        precondition(sent[1]["prompt"] as? String == "Answer my last message" && sent[1]["attemptID"] as? String == move?.continuationID && sent[0]["attemptID"] as? String == move?.attemptID)
+        precondition(store.moveDividers(store.selected!).anchored[move!.continuationID!] == AutoContinue.dividerText(move!))
+        // The copy left behind is fenced: it can't move or run again.
+        do {
+            _ = try await Bridge.call("session-move", input: JSONEncoder().encode(SessionMoveRequest(moveID: UUID().uuidString.lowercased(), attemptID: nil,
+                from: .init(provider: "Codex", root: a.root, sessionID: thread), to: .init(root: b.root))))
+            preconditionFailure("The superseded copy moved again")
+        } catch { precondition(error.localizedDescription == "This session moved to another account. Continue it there") }
+        try FileManager.default.removeItem(at: control.appendingPathComponent("hold"))
+        for _ in 0..<1500 where !store.conversations.isEmpty || !store.queuedPrompts.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(store.conversations.isEmpty && store.queuedPrompts.isEmpty && requests(trace).count == 2)
+        precondition(store.notifications.entries.contains { $0.kind == "info" && $0.summary == "Continued on " + b.label && $0.sessionID == moved })
+    }
+    static func requests(_ url: URL) -> [[String: Any]] {
+        ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    }
     @MainActor static func main() async throws {
 
         guard let path = ProcessInfo.processInfo.environment["CAPY_SUPPORT"], path.contains("/.camp-tests."), path.hasSuffix("/bridge-support") else {
@@ -191,8 +243,9 @@ import Foundation
         precondition(bound.history==history,"The packaged helper did not bind parent and child history")
         try Data("{\"type\":\"assistant\",\"uuid\":\"changed\",\"message\":{\"content\":\"Changed child history\"}}\n".utf8).write(to:childPath)
         do {_=try await Bridge.call("transfer-capture",input:boundRequest);preconditionFailure("Packaged capture accepted stale child history")}catch{}
+        try await autoContinue(root: root, repository: repository)
         do { _ = try Bridge.process("unrecognized-action"); preconditionFailure("The bridge accepted an unsupported command") }
         catch let error as CampError { precondition(error.localizedDescription == "Unsupported local session action") }
-        print("PASS: app-bundled Go recovery, change review, exact capture, restartable local staging, pinned child export and action validation")
+        print("PASS: app-bundled Go recovery, change review, exact capture, restartable local staging, pinned child export, auto-continue session moves and action validation")
     }
 }
