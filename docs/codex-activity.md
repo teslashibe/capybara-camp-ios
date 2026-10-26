@@ -10,6 +10,19 @@ The private desktop rollout does not persist approval or user-input requests. Ca
 
 Session identity includes the profile. Saved child edges group subagents under their parent; a child's running state comes from its own live observation. Loaded or open external sessions remain owned by their original client, including when idle. Camp refuses to resume them until they are closed there.
 
+## Session settings
+
+A running turn shows the model and effort from its `turn_context` and the tier
+from the settings event Codex wrote before the turn started. When there is none
+before it, Camp uses the event written right after the turn's `turn_context`. A
+settings change written later in the turn is for the next turn. Between turns,
+a session shows the next turn's settings: model and effort from the `threads`
+columns and the tier from the newest settings event. Daemon-only sessions read
+that tier from the rollout and keep it until the file changes. The
+[Go helper notes](go-local-helper.md#session-settings) describe the scan.
+
+## Limits
+
 Frames, snapshots and incremental read buffers have size limits. Disconnects clear reliable running state, and profile removal invalidates callbacks from the previous helper. Probe subprocesses are reaped on cancellation. The helper does not retain transcript text or read login credentials.
 
 ## Validation

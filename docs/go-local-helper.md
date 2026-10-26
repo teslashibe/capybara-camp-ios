@@ -77,6 +77,49 @@ the repeated regression passes and the packaged process exited in 8 ms after
 SIGTERM. Mac amd64 and Linux amd64 builds also pass. These checks do not replace
 the final live-provider, two-Mac or soak acceptance runs.
 
+## Session settings
+
+The scan and live activity read the model, effort, speed and Claude Ultracode
+mode each session last used. When a read finds a value missing, the session
+keeps the one an earlier read found, and the app does the same when it merges a
+scan with live activity. Settings defaults such as `config.toml` or
+`settings.json` never count as observed values.
+
+For Codex, the model and effort come from the `threads` columns in
+`state_5.sqlite`. They follow settings changed after the last turn, so they
+describe the next turn. The tier only exists in the rollout's
+`thread_settings_applied` events. Camp reads the newest one by scanning the
+plain `.jsonl` rollout backwards, at most 32 MiB, for the 1,000 most recently
+updated threads of each profile. Rollouts that Codex has compressed to
+`.jsonl.zst` are not read, so those long-idle sessions show no tier. While a turn
+runs, the activity observer shows that turn's own settings instead (see
+[Codex activity](codex-activity.md#session-settings)).
+
+For Claude, the newest main-chain reply gives the model and the speed
+(`message.usage.speed`). Its effort is `perTurnEffort` when that is a non-empty
+string, else `effort`, else the newest earlier reply's value. Claude Desktop's
+`local_*.json` settings come first when they exist, because their `effort` and
+`sessionSettings.ultracode` follow the Desktop toggles before the next prompt is
+written. Without them, Ultracode follows the newest `ultra_effort_enter` or
+`ultra_effort_exit` attachment; typed keywords such as ultrathink do not count.
+Ultracode only shows for models that offer xhigh effort.
+
+`import-cache.json` holds the Claude reads and the Codex tiers, keyed by file
+path, modification time and size. Its `version` changes whenever the scan reads
+more from a transcript, so entries from an older reader are read again.
+
+An empty effort or speed in a Camp request means the reply keeps the session's
+setting. Codex `turn/start` then sends no `effort` or `serviceTier`, and the
+thread keeps its own. `claude --resume` starts at the settings default effort
+with Fast off, so for a Claude reply the helper passes the session's last effort
+when the chosen model offers it, and Fast when the session last ran Fast. Camp's
+chat replies run without tools and never turn on Ultracode. Cloud requests,
+planners and executor approvals accept an empty speed with the same meaning; a
+planning turn starts a new thread, so there it means the profile's default. The
+app keeps next-reply choices in a versioned `model-tuning.json`. Files from
+before version 2 saved speed "standard" for every untouched choice, and those
+choices now follow the session.
+
 ## Conversation runtime
 
 The Go `conversation` action preserves the existing native event protocol. It

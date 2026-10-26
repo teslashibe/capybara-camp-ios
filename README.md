@@ -24,7 +24,7 @@ defines the full release scope.
 - Track live Claude Code activity and inspect saved subagent transcripts
 - Resume conversations through the installed provider CLI and its existing login
 - Stream Camp-started replies, steer a running turn, and queue prompts
-- Choose the model, effort and supported speed for the next reply
+- See each session's own model, effort, speed and Ultracode mode on its card, and choose the model, effort and supported speed for the next reply
 - Discover new sessions automatically and follow open transcript changes as the CLI writes them
 - Run Codex against Venice AI, OpenRouter, Hugging Face or a custom OpenAI-compatible endpoint, each as its own profile ([model providers](docs/model-providers.md))
 
@@ -99,7 +99,17 @@ and follow incoming output. The main chat and its sub-agents appear above the
 ten most recent sessions; use `@` to find older context. A saved sub-agent
 transcript alone is not evidence that it is currently running.
 
-Model, effort and supported speed controls apply to the next Camp turn.
+Cards show the settings each session runs with: the provider's reported values
+while a turn runs, otherwise the values Camp last read from the session, such as
+"Max effort · Fast" or "Ultracode · Extra high effort". Camp leaves out settings
+it could not read and does not show Standard speed.
+
+Model, effort and supported speed controls apply to the next Camp turn. An
+untouched control keeps the session's own setting and names it, for example
+"Max · same as session". Camp only sends the settings you pick, except that a
+Claude reply names the session's last effort, and Fast when the session last ran
+Fast, because Claude Code resumes at its settings default. Camp replies do not
+use Ultracode.
 In the V1 chat header, they form a compact group; click anywhere inside a
 field to open its menu. At narrow window sizes the group moves below the chat
 title so the controls remain readable.
