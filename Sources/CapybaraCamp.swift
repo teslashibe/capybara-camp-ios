@@ -553,14 +553,21 @@ final class TranscriptWatch {
             return share.shared || share.syncToCloud == true &&
                 (remote.executionLocation == "cloud" || !matchesLocalShare(share, remote))
         }.map { $0.local.id })
-        let localIDs = Set(sessions.filter { !$0.isCloud }.map(\.id))
-        let privateMirrors = Set(sharing.shares.filter { share in
-            !share.shared && localIDs.contains(share.local.id) && cloudSessions["camp:" + share.id].map { $0.executionLocation != "cloud" && matchesLocalShare(share, $0) } == true
+        // Only private shares need the set of every local id.
+        let privateShares = sharing.shares.filter { !$0.shared }
+        let localIDs = privateShares.isEmpty ? [] : Set(sessions.filter { !$0.isCloud }.map(\.id))
+        let privateMirrors = Set(privateShares.filter { share in
+            localIDs.contains(share.local.id) && cloudSessions["camp:" + share.id].map { $0.executionLocation != "cloud" && matchesLocalShare(share, $0) } == true
         }.map { "camp:" + $0.id })
         let implementations = Set(planning.tickets.compactMap(\.implementation).filter(\.providerSessionCreated).map { $0.executor.session.provider + "\0" + $0.context.profile + "\0" + $0.providerSessionID })
+        // Read once, outside the per-card loop; the key is built only when a
+        // card can match it.
+        let moved = movedAway, mirrors = continuationMirrors, keyed = !implementations.isEmpty || !mirrors.isEmpty
         cachedVisible = sessions.filter { s in
-            !locals.contains(s.id) && !privateMirrors.contains(s.id) && !movedAway.contains(s.id) && (s.isPlan || !implementations.contains(s.provider + "\0" + s.root + "\0" + s.sessionID)) &&
-            (s.isCloud || continuationMirrors[s.provider + "\0" + s.root + "\0" + s.sessionID] == nil)
+            guard !locals.contains(s.id), !privateMirrors.contains(s.id), !moved.contains(s.id) else { return false }
+            guard keyed else { return true }
+            let key = s.provider + "\0" + s.root + "\0" + s.sessionID
+            return (s.isPlan || !implementations.contains(key)) && (s.isCloud || mirrors[key] == nil)
         }
         cachedVisibleRevision = filterRevision; return cachedVisible
     }
@@ -578,10 +585,11 @@ final class TranscriptWatch {
     }
     var filtered: [CampSession] {
         if cachedFilterRevision == filterRevision && cachedFilterSearch == search && cachedFilterSource == sourceFilter { return cachedFiltered }
-        let state = stateSnapshot()
+        // @Published reads cost about 1 µs each; read them once, not per card.
+        let state = stateSnapshot(), source = sourceFilter, project = projectFilter, query = search
         cachedFiltered = visibleSessions.filter { s in
-            (sourceFilter == "all" || (sourceFilter == "active" && state.busy(s)) || s.sourceID == sourceFilter || s.provider == sourceFilter) &&
-            projectMatches(s) && (search.isEmpty || (s.title + " " + s.cwd + " " + s.sourceLabel + " " + projectLabel(s)).localizedCaseInsensitiveContains(search))
+            (source == "all" || (source == "active" && state.busy(s)) || s.sourceID == source || s.provider == source) &&
+            (project == "all" || projectMatches(s)) && (query.isEmpty || (s.title + " " + s.cwd + " " + s.sourceLabel + " " + projectLabel(s)).localizedCaseInsensitiveContains(query))
         }
         cachedFilterRevision = filterRevision; cachedFilterSearch = search; cachedFilterSource = sourceFilter
         return cachedFiltered
