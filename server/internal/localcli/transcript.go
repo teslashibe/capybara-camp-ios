@@ -73,6 +73,9 @@ func recordsContent(ctx context.Context, s Session, strict bool, visit func(Mess
 					return errors.New("The Codex history contains an invalid record")
 				}
 				m := Message{ID: id, Role: "user", Text: textBlocks(item["content"])}
+				if client := str(item["clientId"]); len(client) <= 200 {
+					m.ClientID = client
+				}
 				if str(item["type"]) == "agentMessage" {
 					m.Role = "assistant"
 					m.Text = str(item["text"])

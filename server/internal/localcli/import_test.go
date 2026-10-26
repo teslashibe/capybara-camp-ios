@@ -159,7 +159,7 @@ INSERT INTO threads VALUES('one','SQLite chat','/tmp',1,'missing.jsonl','cli','a
 INSERT INTO threads VALUES('child','Child','/tmp',1,'missing.jsonl','{"subagent":{}}','account',0,'model');`)
 	_ = db.Close()
 	history := makeDB(t, filepath.Join(root, "thread_history_1.sqlite"), `CREATE TABLE thread_items(thread_id,item_id,item_json,item_type,rollout_ordinal)`)
-	for i, item := range []map[string]any{{"type": "userMessage", "content": []any{map[string]any{"type": "text", "text": "remember orange"}}}, {"type": "reasoning", "text": "private"}, {"type": "agentMessage", "text": "Orange"}} {
+	for i, item := range []map[string]any{{"type": "userMessage", "clientId": "6f0c5e1a-3b5d-4f43-9b7c-2d0f1d7e9a10", "content": []any{map[string]any{"type": "text", "text": "remember orange"}}}, {"type": "reasoning", "text": "private"}, {"type": "agentMessage", "text": "Orange"}} {
 		data, _ := json.Marshal(item)
 		if _, err := history.Exec("INSERT INTO thread_items VALUES(?,?,?,?,?)", "one", i, string(data), item["type"], i); err != nil {
 			t.Fatal(err)
@@ -174,6 +174,11 @@ INSERT INTO threads VALUES('child','Child','/tmp',1,'missing.jsonl','{"subagent"
 	}
 	page, err := a.Transcript(context.Background(), entries[0], 1)
 	if err != nil || page.Total != 2 || page.Messages[0].Text != "Orange" {
+		t.Fatal(page, err)
+	}
+	// Camp's attempt id travels with the prompt, so a moved session's chat can
+	// find the message a continuation sent.
+	if page, err = a.Transcript(context.Background(), entries[0], 2); err != nil || page.Messages[0].ClientID != "6f0c5e1a-3b5d-4f43-9b7c-2d0f1d7e9a10" || page.Messages[1].ClientID != "" {
 		t.Fatal(page, err)
 	}
 	readonly, err := openReadDB(filepath.Join(root, "state_5.sqlite"))

@@ -67,9 +67,12 @@ type Session struct {
 	Backend     *SourceBackend `json:"backend,omitempty"`
 }
 
+// ClientID is the id Camp sent with a Codex prompt (turn/start's
+// clientUserMessageId); Claude's prompt ID is that id already.
 type Message struct {
 	Attachments []attachments.Reference `json:"attachments,omitempty"`
 	ID          string                  `json:"id"`
+	ClientID    string                  `json:"clientID,omitempty"`
 	Role        string                  `json:"role"`
 	Text        string                  `json:"text"`
 	Model       string                  `json:"model,omitempty"`

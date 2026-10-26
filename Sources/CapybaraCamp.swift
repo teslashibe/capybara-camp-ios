@@ -134,10 +134,12 @@ struct Message: Codable, Identifiable, Equatable, Sendable {
     var effort: String? = nil
     var speed: String? = nil
     var attachments: [TranscriptAttachment]? = nil
+    // The attempt id Camp sent with a Codex prompt; a Claude prompt's id is it.
+    var clientID: String? = nil
     // Display name of a teammate who wrote this prompt; nil means it is yours.
     // Not encoded: it never reaches the helper, the model or saved history.
     var author: String? = nil
-    private enum CodingKeys: String, CodingKey { case id, role, text, model, effort, speed, attachments }
+    private enum CodingKeys: String, CodingKey { case id, role, text, model, effort, speed, attachments, clientID }
     // Context provenance covers exactly the text supplied to the model.
     var contextMessage: Message { Message(id: id, role: role, text: text) }
     var settingsDescription: String? {

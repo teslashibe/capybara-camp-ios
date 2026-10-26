@@ -173,7 +173,9 @@ and its helper stopped.
 Conversations report a subscription usage limit as a `limit` event before the
 failed result, and forward the provider's rate-limit meter as `usage` events
 with `windows`. Each Camp turn sends its attempt id as the Codex
-`clientUserMessageId` or the Claude stream-json `uuid`. Provider launches drop
+`clientUserMessageId` or the Claude stream-json `uuid`. A Codex transcript read
+from the thread's history database returns that id as the user message's
+`clientID`. Provider launches drop
 Claude's `CLAUDE_CODE_RETRY_WATCHDOG*` variables, which would otherwise wait
 out a limit.
 
