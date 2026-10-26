@@ -15,9 +15,13 @@ struct CampNotice: Codable, Equatable, Identifiable, Sendable {
     var messageID: String?
     var cloudID: String?
     var cloudPlanID: String?
+    // An info notice's own heading and detail line.
+    var note: String?
+    var detail: String?
     var summary: String {
-        switch kind { case "plan": return "Plan ready to review"; case "attention": return "Task needs attention"; default: return "Task finished" }
+        switch kind { case "plan": return "Plan ready to review"; case "attention": return "Task needs attention"; case "info": return note ?? "Session update"; default: return "Task finished" }
     }
+    static let kinds = ["finished", "attention", "plan", "info"]
 }
 
 struct NotificationOpenProblem: Equatable {
@@ -158,7 +162,8 @@ extension NoticeDelivery { func updateBadge(_ count: Int) async {} }
                 var ids = Set<String>()
                 archive.entries = archive.entries.sorted { $0.created > $1.created }.filter { ids.insert($0.id).inserted }
                 guard archive.version == 1, archive.entries.count <= 1000, archive.seen.count <= 4096,
-                      archive.entries.allSatisfy({ $0.id.count == 64 && $0.title.utf8.count <= 1024 && $0.sessionID.utf8.count <= 512 && ["finished", "attention", "plan"].contains($0.kind) }) else { throw CampError.message("Notification history is invalid") }
+                      archive.entries.allSatisfy({ $0.id.count == 64 && $0.title.utf8.count <= 1024 && $0.sessionID.utf8.count <= 512 && CampNotice.kinds.contains($0.kind) &&
+                      ($0.note ?? "").utf8.count <= 1024 && ($0.detail ?? "").utf8.count <= 1024 }) else { throw CampError.message("Notification history is invalid") }
             } catch { archive = NoticeArchive(); readable = false; self.error = "Notification history could not be opened" }
         }
         entries = archive.entries; preferences = archive.preferences; seen = Set(archive.seen)
@@ -225,12 +230,13 @@ extension NoticeDelivery { func updateBadge(_ count: Int) async {} }
         if value.seen.count > 4096 { value.seen.removeFirst(value.seen.count - 4096) }
     }
     @discardableResult func record(key: String, sessionID: String, title: String, kind: String, scope: CloudScope? = nil,
-                                  planVersion: Int? = nil, messageID: String? = nil, notify: Bool = true) -> Bool {
+                                  planVersion: Int? = nil, messageID: String? = nil, notify: Bool = true, note: String? = nil, detail: String? = nil) -> Bool {
         let id = PublishMessage.hash(Data(key.utf8))
-        guard !seen.contains(id), ["finished", "attention", "plan"].contains(kind), sessionID.utf8.count <= 512 else { return false }
+        guard !seen.contains(id), CampNotice.kinds.contains(kind), sessionID.utf8.count <= 512 else { return false }
         var next = archive
         remembered(id, in: &next)
-        let notice = CampNotice(id: id, sessionID: sessionID, scope: scope, title: String(title.prefix(200)), kind: kind, created: Date(), planVersion: planVersion, messageID: messageID)
+        let notice = CampNotice(id: id, sessionID: sessionID, scope: scope, title: String(title.prefix(200)), kind: kind, created: Date(), planVersion: planVersion, messageID: messageID,
+                                note: note.map { String($0.prefix(300)) }, detail: detail.map { String($0.prefix(300)) })
         next.entries.insert(notice, at: 0)
         let removed = next.entries.dropFirst(1000).map(\.id)
         next.entries = Array(next.entries.prefix(1000))
@@ -297,6 +303,13 @@ extension NoticeDelivery { func updateBadge(_ count: Int) async {} }
             if let toast, removed.contains(toast.id) { dismissToast() }
             for notice in alerts { pendingAlerts.append((revision, notice, deliveryGeneration)) }
         }
+    }
+    // A session that continued on another account keeps its notices.
+    func rekey(from: String, to: String) {
+        var next = archive
+        for index in next.entries.indices where next.entries[index].scope == nil && next.entries[index].sessionID == from { next.entries[index].sessionID = to }
+        guard next.entries != archive.entries else { return }
+        _ = persist(next)
     }
     func prune(scope: CloudScope?, allowed: Set<String>) {
         let removed = archive.entries.filter { $0.scope == scope && !allowed.contains($0.sessionID) }.map(\.id)
@@ -632,6 +645,7 @@ struct CampNotificationsView: View {
         switch notice.kind {
         case "attention": return "Open the session to review"
         case "plan": return "Planning · Ready for your review"
+        case "info": return notice.detail ?? "Open the session"
         default: return provider.map { $0 + " · Response ready" } ?? "Response ready"
         }
     }

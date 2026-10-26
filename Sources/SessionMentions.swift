@@ -59,6 +59,13 @@ struct SessionContext: Codable, Sendable {
         drafts = next
         self.receipts = receipts
     }
+    // Unsent context follows a session that continued on another account.
+    func rekey(from: String, to: String) throws {
+        guard let moved = drafts[from] else { return }
+        var next = drafts; next[from] = nil
+        if next[to] == nil { next[to] = moved }
+        try persist(next, receipts: receipts)
+    }
     func add(_ reference: SessionReference, to id: String) throws {
         try set(references(for: id).filter { $0.id != reference.id } + [reference], for: id)
     }

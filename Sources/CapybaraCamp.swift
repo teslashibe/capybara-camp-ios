@@ -153,14 +153,19 @@ struct Message: Codable, Identifiable, Equatable, Sendable {
 }
 struct QueuedPrompt: Codable, Identifiable {
     let id: String
-    let sessionID: String
+    // Follows the session when it continues on another account.
+    var sessionID: String
     let text: String
     let model: String
     let effort: String
     let speed: String
+    // waiting, sending, running, needsReview, or moving while Camp finds an
+    // account for it.
     var state = "waiting"
     var sources: [SessionReference]? = nil
     var permissionRevision: String? = nil
+    // Set when the prompt must go out with the attempt id it already had.
+    var attemptID: String? = nil
 }
 struct Transcript: Codable { let messages: [Message]; let total: Int }
 enum Stage: String, CaseIterable, Codable {
@@ -387,7 +392,19 @@ final class TranscriptWatch {
     }
     var runningID: String? { selected.flatMap { conversation($0) == nil ? nil : $0.id } }
     @Published var queuedPrompts: [QueuedPrompt] = []
-    @Published private var enabledQueues: Set<String> = []
+    @Published var enabledQueues: Set<String> = []
+    let autoContinue: AutoContinue
+    // Sessions Camp is moving to another account; their cards stay in progress.
+    @Published var movingSessions: Set<String> = [] { didSet { filterRevision += 1 } }
+    // Copies a committed move left behind, and each chain's current session.
+    var movedAway: Set<String> = []
+    var moveTargets: Set<String> = []
+    // Sessions whose continuation waits for its busy profile.
+    var parkedQueues: Set<String> = []
+    var accountResume: Task<Void, Never>?
+    var movesRecovered = false
+    var accountsChecked = false
+    var sessionMover: ((SessionMoveRequest) async throws -> SessionMoveReceipt)?
     var queuePaused: Bool {
         get { selectedID.map { !enabledQueues.contains($0) } ?? true }
         set { guard let selectedID else { return }; pauseQueue(selectedID, newValue) }
@@ -481,8 +498,8 @@ final class TranscriptWatch {
     private var historyDirty = false
     private var historyLimit = 120
     private var readGeneration = UUID()
-    private var drafts: [String: String] = [:]
-    private var filterRevision = 0
+    var drafts: [String: String] = [:]
+    var filterRevision = 0
     private var cachedFilterRevision = -1
     private var cachedFilterSearch = ""
     private var cachedFilterSource = ""
@@ -542,7 +559,7 @@ final class TranscriptWatch {
         }.map { "camp:" + $0.id })
         let implementations = Set(planning.tickets.compactMap(\.implementation).filter(\.providerSessionCreated).map { $0.executor.session.provider + "\0" + $0.context.profile + "\0" + $0.providerSessionID })
         cachedVisible = sessions.filter { s in
-            !locals.contains(s.id) && !privateMirrors.contains(s.id) && (s.isPlan || !implementations.contains(s.provider + "\0" + s.root + "\0" + s.sessionID)) &&
+            !locals.contains(s.id) && !privateMirrors.contains(s.id) && !movedAway.contains(s.id) && (s.isPlan || !implementations.contains(s.provider + "\0" + s.root + "\0" + s.sessionID)) &&
             (s.isCloud || continuationMirrors[s.provider + "\0" + s.root + "\0" + s.sessionID] == nil)
         }
         cachedVisibleRevision = filterRevision; return cachedVisible
@@ -573,6 +590,7 @@ final class TranscriptWatch {
         var running = Set(conversations.keys)
         var waiting = Set(conversations.filter { !$0.value.approvals.isEmpty }.keys)
         running.formUnion(planning.tickets.filter { $0.stage == .progress }.map(\.id))
+        running.formUnion(movingSessions)
         running.formUnion(sharedPlanning.tickets.filter { $0.stage == .progress }.map { "camp-plan:" + $0.id })
         var observed = activity
         for plan in planning.tickets { if let state = activityFor(plan.session) { observed[plan.id] = state } }
@@ -600,6 +618,7 @@ final class TranscriptWatch {
         self.planning = LocalPlanning(directory: stateDirectory, makeProcess: conversationProcess)
         self.notifications = CampNotifications(directory: stateDirectory)
         self.sessionPermissions = LocalPermissions(directory: stateDirectory)
+        self.autoContinue = AutoContinue(directory: stateDirectory)
         self.modelProviders = ModelProviders(keys: ModelProviderKeys.store)
         self.conversationProcess = conversationProcess
         #if CAMP_DEVELOPMENT
@@ -640,9 +659,10 @@ final class TranscriptWatch {
         if let data = try? Data(contentsOf: stateDirectory.appendingPathComponent("board.json")), let saved = try? decoder.decode([String: Stage].self, from: data) { stages = saved }
         if let data = try? Data(contentsOf: stateDirectory.appendingPathComponent("recent-filter.json")), let saved = try? decoder.decode(String.self, from: data), ["All types", "Planning", "Codex", "Claude"].contains(saved) { recentType = saved }
         if let data = try? Data(contentsOf: stateDirectory.appendingPathComponent("queued-prompts.json")), let saved = try? decoder.decode([QueuedPrompt].self, from: data) {
-            queuedPrompts = saved.map { item in var item = item; if ["sending", "running"].contains(item.state) { item.state = "needsReview" }; return item }
+            queuedPrompts = saved.map { item in var item = item; if ["sending", "running", "moving"].contains(item.state) { item.state = "needsReview" }; return item }
             saveQueue()
         }
+        refreshMoveIndex()
         sharing.localSession = { [weak self] id in self?.sessions.first { $0.id == id && !$0.isCloud } }
         sharing.localStatus = { [weak self] local in
             guard let self else { return LocalShareStatus(model: local.model, state: "unknown", stage: "Ready", externalOwner: false) }
@@ -811,7 +831,7 @@ final class TranscriptWatch {
         }
         planning.changed = { [weak self] structural in
             guard let self else { return }
-            if structural { self.syncPlans() }
+            if structural { self.syncPlans(); self.resumeParkedQueues() }
             if structural { self.notifications.observePlans(self.planning.tickets) }
         }
         syncPlans()
@@ -931,6 +951,9 @@ final class TranscriptWatch {
     }
     func rememberModel(_ model: String, for id: String) {
         modelChoices[id] = model.isEmpty ? nil : model
+        saveModelChoices()
+    }
+    func saveModelChoices() {
         do {
             let url = stateDirectory.appendingPathComponent("models.json")
             try JSONEncoder().encode(modelChoices).write(to: url, options: .atomic)
@@ -981,6 +1004,9 @@ final class TranscriptWatch {
         if let effort { choice.effort = effort }
         if let speed { choice.speed = speed }
         modelTuning[s.id, default: [:]][effectiveModel(s)] = choice
+        saveModelTuning()
+    }
+    func saveModelTuning() {
         do {
             let url = stateDirectory.appendingPathComponent("model-tuning.json")
             try JSONEncoder().encode(SavedModelTuning(choices: modelTuning)).write(to: url, options: .atomic)
@@ -1214,6 +1240,9 @@ final class TranscriptWatch {
             return
         }
         stages[id] = stage
+        saveStages()
+    }
+    func saveStages() {
         if let data = try? JSONEncoder().encode(stages) {
             let url = stateDirectory.appendingPathComponent("board.json")
             do {
@@ -1229,7 +1258,7 @@ final class TranscriptWatch {
         let importedIDs = Set(result.sessions.map(\.id))
         // A temporary read failure must not remove chats or interrupt the open one.
         let retained = sessions.filter { !$0.isCloud && !importedIDs.contains($0.id) &&
-            ($0.isPlan || failedRoots.contains($0.root) || $0.id == selectedID || conversations[$0.id] != nil) }
+            ($0.isPlan || failedRoots.contains($0.root) || $0.id == selectedID || conversations[$0.id] != nil || moveTargets.contains($0.id)) }
         // Nor may a scan that read no settings wipe ones live activity filled in.
         let previous = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let imported = result.sessions.map { item in previous[item.id].map { item.keepingSettings(of: $0) } ?? item }
@@ -1250,6 +1279,7 @@ final class TranscriptWatch {
         if selectedID == nil { selectedID = sessions.first?.id }
         observeHistory()
         if notifications.pendingOpen != nil { Task { await openPendingNotification() } }
+        recoverSessionMoves(); checkAccounts()
     }
     // Starts the live feed, or asks it to re-read every profile and look for
     // new ones. The plain scan runs only when the feed cannot start.
@@ -1326,7 +1356,7 @@ final class TranscriptWatch {
         guard !pendingFeed.isEmpty, !feedMerging else { return }
         let batch = pendingFeed, base = sessions, revision = sessionsRevision, epoch = feedEpoch
         pendingFeed = SessionFeedBatch(); feedApplied = .now; feedMerging = true
-        let keep = Set([selectedID].compactMap { $0 } + Array(conversations.keys))
+        let keep = Set([selectedID].compactMap { $0 } + Array(conversations.keys)).union(moveTargets)
         let roots = batch.status.map { Set($0.failedRoots) } ?? failedRoots
         // The merge, sort and index run off the main thread.
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -1558,7 +1588,7 @@ final class TranscriptWatch {
         if session.isCloud, let binding = sharing.shares.first(where: { "camp:" + $0.id == session.id }) { return conversations[binding.local.id] }
         return conversations[session.id]
     }
-    private func pauseQueue(_ id: String, _ pause: Bool) {
+    func pauseQueue(_ id: String, _ pause: Bool) {
         if pause { enabledQueues.remove(id) } else { enabledQueues.insert(id) }
     }
     @discardableResult
@@ -1575,13 +1605,19 @@ final class TranscriptWatch {
         if let queuedID, let queued = queuedPrompts.first(where: { $0.id == queuedID }), queued.permissionRevision != permissionRevision(s) {
             banner = "Permissions changed after this prompt was queued. Review and queue it again."; return false
         }
-        guard !s.isCloud, !s.isSharedPlan, s.provider != "Planning", conversations[s.id] == nil else { banner = "This session already has a running turn"; return false }
+        guard !s.isCloud, !s.isSharedPlan, s.provider != "Planning", conversations[s.id] == nil, !movingSessions.contains(s.id) else { banner = "This session already has a running turn"; return false }
+        guard activityFor(s) == nil else { banner = "Close this session in \(s.provider) before sending from Camp"; return false }
+        // A queued resend keeps the attempt id it already had.
+        let queued = queuedID.flatMap { id in queuedPrompts.first { $0.id == id } }
+        let attempt = queued?.attemptID ?? UUID().uuidString.lowercased()
+        // Camp's own chat turns may continue on another account.
+        let turn = completion == nil && execution == nil && localTools && continuesOnOtherAccounts(s)
+            ? AccountTurn(prompt: prompt, model: model, tuning: tuning, attemptID: attempt, queueID: queuedID, references: references, permissionRevision: queued?.permissionRevision ?? permissionRevision(s)) : nil
+        if let turn, let block = autoContinue.block(s.sourceID, sources: sources) { return continueBeforeSending(s, block: block, turn: turn) }
         guard conversations.count + planning.activeCount + cloud.worker.activePlanningCount < 4, !planning.uses(s.provider), !cloud.worker.usesPlanningProvider(s.provider), !conversations.values.contains(where: { $0.session.provider == s.provider && $0.session.root == s.root }) else {
             banner = "This profile is busy. Queue the prompt or wait for its current turn"; return false
         }
-        guard activityFor(s) == nil else { banner = "Close this session in \(s.provider) before sending from Camp"; return false }
         do { try mentions.record(references) } catch { banner = error.localizedDescription; return false }
-        let attempt = UUID().uuidString.lowercased()
         let prior = history ?? (selectedID == s.id && !messages.isEmpty ? messages : execution.map { Array($0.messages.suffix(240)) } ?? [])
         if execution != nil && !planning.beginImplementation(s.id, attempt: attempt, prompt: prompt, model: model, tuning: tuning, permissions: permissions, permissionFingerprint: fingerprint) {
             banner = "Review the implementation before starting another turn"; return false
@@ -1595,6 +1631,7 @@ final class TranscriptWatch {
         }
         var waitingForApproval = false
         var notifiedApprovals = Set<String>()
+        run.meterChanged = { [weak self] meter in self?.autoContinue.record(meter, sourceID: s.sourceID) }
         run.changed = { [weak self, weak run] in
             guard let self, let run, self.conversations[s.id]?.id == run.id else { return }
             let waiting = !run.approvals.isEmpty
@@ -1620,6 +1657,8 @@ final class TranscriptWatch {
         }
         run.completed = { [weak self, weak run] result in
             guard let self, let run, self.conversations[s.id]?.id == run.id else { return }
+            if let limit = result.limit { self.autoContinue.record(limit, sourceID: s.sourceID) }
+            if let turn, self.continueAfterTurn(s, run: run, result: result, turn: turn) { return }
             if !result.accepted, result.state != "completed", queuedID == nil, completion == nil {
                 self.restoreDraft(prompt, for: s.id)
             }
@@ -1647,6 +1686,7 @@ final class TranscriptWatch {
             self.cloud.worker.scan()
             self.planning.drain()
             if result.state == "completed" { self.runNextQueued(sessionID: s.id, history: Array(run.messages.suffix(240))) }
+            self.resumeParkedQueues()
         }
         do {
             // Only a teammate's shared request runs without local tools.
@@ -1714,10 +1754,12 @@ final class TranscriptWatch {
         let references = mentions.references(for: s.id)
         queuedPrompts.append(QueuedPrompt(id: UUID().uuidString, sessionID: s.id, text: draft, model: modelChoices[s.id] ?? (s.isPlan ? s.model : ""), effort: choice.effort, speed: choice.speed, sources: references, permissionRevision: permissionRevision(s)))
         guard saveQueue() else { queuedPrompts.removeLast(); return }
-        draft = ""; queuePaused = runningID != s.id
+        draft = ""; queuePaused = runningID != s.id && !movingSessions.contains(s.id)
         do { try mentions.clear(references, for: s.id) } catch { banner = error.localizedDescription }
     }
     func queued(_ s: CampSession) -> [QueuedPrompt] { queuedPrompts.filter { $0.sessionID == s.id && $0.state != "running" } }
+    // Prompts Camp is sending, or moving to another account, can't be edited.
+    static func queueLocked(_ item: QueuedPrompt) -> Bool { ["sending", "running", "moving"].contains(item.state) }
     @discardableResult
     func saveQueue() -> Bool {
         do {
@@ -1731,7 +1773,7 @@ final class TranscriptWatch {
         if let activeQueueID, let index = queuedPrompts.firstIndex(where: { $0.id == activeQueueID }) { queuedPrompts[index].state = "needsReview"; saveQueue() }
     }
     func editQueued(_ item: QueuedPrompt) {
-        guard !["sending", "running"].contains(item.state) else { return }
+        guard !Self.queueLocked(item) else { return }
         do {
             var references = mentions.references(for: item.sessionID)
             for ref in item.sources ?? [] { references.removeAll { $0.id == ref.id }; references.append(ref) }
@@ -1741,12 +1783,12 @@ final class TranscriptWatch {
         queuedPrompts.removeAll { $0.id == item.id }; saveQueue()
     }
     func removeQueued(_ item: QueuedPrompt) {
-        guard !["sending", "running"].contains(item.state) else { return }
+        guard !Self.queueLocked(item) else { return }
         queuedPrompts.removeAll { $0.id == item.id }; saveQueue()
     }
     func resumeQueue() { queuePaused = false; runNextQueued() }
     func runNextQueued(sessionID: String? = nil, history: [Message]? = nil) {
-        guard let id = sessionID ?? selectedID, enabledQueues.contains(id), let s = sessions.first(where: { $0.id == id }), conversation(s) == nil, let item = queued(s).first else { return }
+        guard let id = sessionID ?? selectedID, enabledQueues.contains(id), let s = sessions.first(where: { $0.id == id }), conversation(s) == nil, !movingSessions.contains(id), let item = queued(s).first else { return }
         guard item.state == "waiting" else { pauseQueue(s.id, true); banner = "Check the transcript before editing and resubmitting the unconfirmed prompt"; return }
         guard item.permissionRevision == permissionRevision(s) else { pauseQueue(s.id, true); banner = "Permissions changed after this prompt was queued. Review and queue it again."; return }
         guard activityFor(s) == nil else { pauseQueue(s.id, true); banner = "Close this session in \(s.provider) before resuming its Camp queue"; return }
@@ -2116,6 +2158,7 @@ struct SessionCard: View {
     var running: Bool { store.isBusy(session) }
     var waiting: Bool { store.conversation(session)?.approvals.isEmpty == false || store.cloudSessions[session.id]?.state == "waiting" || live?.state == "waiting" }
     var statusText: String {
+        if store.movingSessions.contains(session.id) { return "Continuing on another account" }
         if waiting { return session.isCloud && store.cloudSessions[session.id]?.ownerUserId != store.cloud.credential?.actor.userId ? "Waiting for the owner" : "Waiting for your approval" }
         guard let live else { return store.executionSession(session)?.executionLocation == "cloud" ? "Running in Cloud" : "Running in Camp" }
         return live.state == "running" ? "Running in \(live.owner)" : live.state == "idle" ? "Open in \(live.owner)" : "\(live.owner) · \(campStateLabel(live.state))"
@@ -2364,7 +2407,12 @@ struct ChatView: View {
                                     Button("Load earlier messages") { earlierAnchor = store.messages.first?.id; followLatest = false; store.loadHistory(more: true) }.font(.caption)
                                 }
                                 if store.loading { ProgressView().controlSize(.small) }
-                                ForEach(store.messages) { m in MessageView(message: m, provider: s.displayProvider, attachmentAccess: store.attachmentAccess(session: s, message: m)).equatable().id(m.id) }
+                                let dividers = store.moveDividers(s)
+                                ForEach(store.messages) { m in
+                                    if let text = dividers.anchored[m.id] { SessionMoveDivider(text: text) }
+                                    MessageView(message: m, provider: s.displayProvider, attachmentAccess: store.attachmentAccess(session: s, message: m)).equatable().id(m.id)
+                                }
+                                ForEach(dividers.trailing, id: \.self) { SessionMoveDivider(text: $0) }
                                 if let run = store.conversation(s) { MessageView(message: run.streamedMessage, provider: s.displayProvider) }
                                 if s.isCloud { CloudStreamMessages(live: store.cloud.live, provider: s.provider) }
                                 Color.clear.frame(height: 1).id("bottom")
@@ -2434,7 +2482,7 @@ struct ChatView: View {
                                     .accessibilityLabel("Attach session context")
                                     .popover(isPresented: $contextPicking) { SessionContextPicker(store: store, destination: s, query: contextQuery) { contextPicking = false } }
                             }
-                            if store.chatRunning(s) || store.activityFor(s) != nil {
+                            if store.chatRunning(s) || store.activityFor(s) != nil || store.movingSessions.contains(s.id) {
                                 Button("Queue") { store.enqueueDraft() }.disabled(!chatPromptReady(store.draft)).keyboardShortcut(.return, modifiers: [.command, .shift])
                             }
                             if store.chatRunning(s) {
@@ -2444,7 +2492,7 @@ struct ChatView: View {
                                     .help(s.provider == "Codex" ? "Add input to the current turn" : "Interrupt the current response and send the new direction")
                             } else {
                                 Button { followLatest = true; store.send() } label: { Label("Send", systemImage: "arrow.up") }.buttonStyle(.borderedProminent).tint(campGreen)
-                                    .disabled(!chatPromptReady(store.draft) || store.loading || store.activityFor(s) != nil || store.preparingPrompts.contains(s.id)).keyboardShortcut(.return, modifiers: .command)
+                                    .disabled(!chatPromptReady(store.draft) || store.loading || store.activityFor(s) != nil || store.preparingPrompts.contains(s.id) || store.movingSessions.contains(s.id)).keyboardShortcut(.return, modifiers: .command)
                             }
                         }
                     }.padding(20)
@@ -2528,11 +2576,12 @@ struct PromptQueueView: View {
                     Text("Queued prompts · \(items.count)").font(.system(size: 11, weight: .semibold))
                     Spacer()
                     if store.queuePaused {
-                        Button("Resume queue") { store.resumeQueue() }.disabled(store.runningID != nil || store.activityFor(session) != nil)
+                        Button("Resume queue") { store.resumeQueue() }.disabled(store.runningID != nil || store.activityFor(session) != nil || store.movingSessions.contains(session.id))
                     } else {
                         Button("Pause queue") { store.queuePaused = true }
                     }
                 }.font(.system(size: 10))
+                if let wait = store.accountWait(session) { CampErrorText(wait, size: 11) }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -2542,9 +2591,10 @@ struct PromptQueueView: View {
                                     Text(item.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                                     if item.state == "needsReview" { CampErrorText("Unconfirmed · Check the transcript before resubmitting") }
                                     else if item.state == "sending" { Text("Starting…").foregroundStyle(campMuted) }
+                                    else if item.state == "moving" { Text("Continuing on another account…").foregroundStyle(campMuted) }
                                 }
-                                Button { store.editQueued(item) } label: { CampIconLabel(symbol: "pencil") }.help("Edit queued prompt").disabled(item.state == "sending")
-                                Button { store.removeQueued(item) } label: { CampIconLabel(symbol: "xmark") }.help("Remove queued prompt").disabled(item.state == "sending")
+                                Button { store.editQueued(item) } label: { CampIconLabel(symbol: "pencil") }.help("Edit queued prompt").disabled(CampStore.queueLocked(item))
+                                Button { store.removeQueued(item) } label: { CampIconLabel(symbol: "xmark") }.help("Remove queued prompt").disabled(CampStore.queueLocked(item))
                             }.font(.system(size: 11)).buttonStyle(.plain)
                         }
                     }

@@ -105,6 +105,17 @@ struct SessionPermissionGrant: Codable, Equatable {
     }
     func save(_ grant: SessionPermissionGrant?, for id: String) throws {
         var next = grants; next[id] = grant
+        try write(next)
+    }
+    // A session continued on another account keeps its grant's revision under
+    // its new key, approved for the new profile.
+    func rekey(from: String, to: String, grant: SessionPermissionGrant?) throws {
+        guard grants[from] != nil || grant != nil && grants[to] != grant else { return }
+        var next = grants; next[from] = nil
+        if let grant { next[to] = grant }
+        try write(next)
+    }
+    private func write(_ next: [String: SessionPermissionGrant]) throws {
         guard next.count <= 10000 else { throw CampError.message("Too many saved permission settings") }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let data = try JSONEncoder().encode(next)
