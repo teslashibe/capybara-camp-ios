@@ -96,6 +96,21 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(Stage.manual == [.ready, .done] && store.canMoveStage(a))
         // One action list backs a session card's ··· menu and its right-click menu.
         precondition(store.sessionCardActions(a) == [.open, .stages, .project, .permissions, .share])
+        // Subagents shows on a card, and in its menus, only once it has some,
+        // and opens the chat on the subagent list.
+        let cards = CampStore(stateDirectory: root.appendingPathComponent("cards"))
+        cards.sessions = [a, b]
+        precondition(cards.subagentCount(a) == 0)
+        let helper = ChildSession(id: "helper", sessionID: "h", name: "Explorer", phase: "", workflow: "", status: "running", model: "", path: "", updated: 1)
+        cards.applyActivity(ActivityResult(activity: [LiveState(id: a.id, sourceID: a.sourceID, state: "running", model: "", children: [helper], owner: "Codex", pid: 1)], sessions: [], models: [:], errors: [:]))
+        precondition(cards.subagentCount(a) == 1 && cards.sessionCardActions(a) == [.open, .subagents, .stages, .project, .permissions, .share])
+        cards.loadChildren(a)
+        cards.applyActivity(ActivityResult(activity: [], sessions: [], models: [:], errors: [:]))
+        precondition(cards.subagentCount(a) == 1, "A finished session keeps the count its list last showed")
+        cards.openSubagents(a)
+        precondition(cards.selectedID == a.id && cards.view == "Chat" && cards.revealSubagents)
+        cards.open(b)
+        precondition(!cards.revealSubagents, "Opening a card must not open its subagent list")
         store.conversations[a.id] = LocalConversation(session: a, history: [], prompt: "fixture")
         precondition(!store.canMoveStage(a), "A running turn owns its card's column")
         precondition(store.sessionCount("active") == 1)

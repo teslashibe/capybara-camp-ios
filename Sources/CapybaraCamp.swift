@@ -380,6 +380,11 @@ final class TranscriptWatch {
     @Published var subagentsParent: CampSession?
     @Published var children: [ChildSession] = []
     @Published var childrenLoading = false
+    // Subagents each session showed when its list last loaded, for the board's
+    // Subagents control. Set alongside `children`, which already republishes.
+    private(set) var subagentCounts: [String: Int] = [:]
+    // Set by a card's Subagents control so the chat opens on the subagent list.
+    @Published var revealSubagents = false
     private var childrenRequestID = UUID()
     private var childrenTask:Task<Void,Never>?
     private var observing = false
@@ -988,12 +993,12 @@ final class TranscriptWatch {
                     if let cloudChildReader {result=try await cloudChildReader(remote)} else {
                         result=try await cloud.childHistories(session:remote,onCached:{[weak self] saved in
                             guard let self,self.childrenRequestID==requestID,self.subagentsParent?.id==s.id else{return}
-                            self.children=saved.displayChildren
+                            self.children=saved.displayChildren;self.subagentCounts[s.id]=saved.displayChildren.count
                         })
                     }
                     guard childrenRequestID==requestID,subagentsParent?.id==s.id else{return}
                     guard result.valid(parent:remote.id) else{throw CampCloudError.invalidResponse}
-                    children=result.displayChildren
+                    children=result.displayChildren;subagentCounts[s.id]=children.count
                     if result.cachedAt != nil {showBanner("Offline · Showing saved subagents",tone:.info)}
                     else if banner=="Offline · Showing saved subagents" {banner=""}
                 } catch {if childrenRequestID==requestID{
@@ -1004,17 +1009,24 @@ final class TranscriptWatch {
             return
         }
         if s.provider == "Codex", let live = activityFor(s) {
-            children = live.children; childrenLoading = false; return
+            children = live.children; subagentCounts[s.id] = children.count; childrenLoading = false; return
         }
         childrenTask=Task {
             defer {if childrenRequestID==requestID{childrenLoading = false;childrenTask=nil}}
             do {
                 let input = try JSONSerialization.data(withJSONObject: ["session": object(s), "live": activity[s.id]?.state == "running"])
                 let result = try decoder.decode(ChildrenResult.self, from: await Bridge.call("children", input: input))
-                if subagentsParent?.id == s.id,childrenRequestID==requestID { children = result.children }
+                if subagentsParent?.id == s.id,childrenRequestID==requestID { children = result.children; subagentCounts[s.id] = children.count }
             } catch {if childrenRequestID==requestID{banner = error.localizedDescription}}
         }
     }
+    // A card's subagents: the live ones while it runs, otherwise the count from
+    // the last time its list loaded. A count never seen reads as none.
+    func subagentCount(_ s: CampSession) -> Int {
+        if let live = activityFor(s)?.children, !live.isEmpty { return live.count }
+        return subagentCounts[(s.isCloud ? s : executionSource(s) ?? s).id] ?? 0
+    }
+    func openSubagents(_ s: CampSession) { open(s); revealSubagents = true }
     // A running turn owns the card's column until it finishes.
     func canMoveStage(_ s: CampSession) -> Bool { !isBusy(s) }
     func move(_ id: String, _ stage: Stage) {
@@ -1097,6 +1109,7 @@ final class TranscriptWatch {
         }
     }
     func open(_ session: CampSession) {
+        if revealSubagents { revealSubagents = false }
         if cloud.live.sessionID.map({ "camp:" + $0 }) != session.id { cloud.live.stop() }
         sharedPlanResult = nil
         reviewingPlan = nil
@@ -1823,10 +1836,18 @@ struct SessionCard: View {
                 if !store.queued(session).isEmpty { Text("\(store.queued(session).count) queued").font(.system(size: 10)).foregroundStyle(campMuted) }
             }
         } actions: {
-            HStack { Button { store.open(session) } label: {
-                HStack { Label("Subagents", systemImage: "person.2"); Spacer() }.frame(minHeight: 28).contentShape(Rectangle())
-            }.buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(campMuted).help("Show subagents")
+            HStack(spacing: 6) {
+                let subagents = store.subagentCount(session)
+                if subagents > 0 {
+                    CampPlainButton { store.openSubagents(session) } label: {
+                        Label(subagents == 1 ? "1 subagent" : "\(subagents) subagents", systemImage: "person.2").lineLimit(1).fixedSize()
+                            .frame(minHeight: 28).contentShape(Rectangle())
+                    }.help("Show this session’s subagents")
+                }
+                Spacer(minLength: 4)
                 ExecutionLocationButton(store:store,session:session)
+                // The card itself is the Open button for VoiceOver.
+                CampCardOpenAction(title: "Open chat") { store.open(session) }.accessibilityHidden(true)
             }
         }
             .contextMenu { SessionCardMenu(store: store, session: session) }
@@ -1835,10 +1856,11 @@ struct SessionCard: View {
 
 // What a session card's ··· menu and right-click menu offer, in order. Both
 // menus render this one list, so they can't drift apart.
-enum SessionCardAction: Hashable { case open, stages, project, saveToCamp, permissions, share }
+enum SessionCardAction: Hashable { case open, subagents, stages, project, saveToCamp, permissions, share }
 extension CampStore {
     func sessionCardActions(_ s: CampSession) -> [SessionCardAction] {
-        var actions: [SessionCardAction] = [.open, .stages, .project]
+        var actions: [SessionCardAction] = subagentCount(s) > 0 ? [.open, .subagents] : [.open]
+        actions += [.stages, .project]
         if planning.ticket(s.id) != nil { actions.append(.saveToCamp) }
         if !s.isCloud && !s.isSharedPlan && s.provider != "Planning" { actions.append(.permissions) }
         if shareSource(s) != nil { actions.append(.share) }
@@ -1852,6 +1874,7 @@ struct SessionCardMenu: View {
         ForEach(store.sessionCardActions(session), id: \.self) { action in
             switch action {
             case .open: Button("Open chat") { store.open(session) }
+            case .subagents: Button("Show subagents") { store.openSubagents(session) }
             case .stages: Divider(); StageMoveItems(store: store, session: session); Divider()
             case .project: ProjectAssignmentMenu(store: store, session: session)
             case .saveToCamp: Button("Save to Camp", systemImage: "icloud.and.arrow.up") { store.planPromotionSheet = session }
@@ -1923,6 +1946,7 @@ struct ChatView: View {
         nonmutating set { store.selectedChildID = newValue?.id }
     }
     @State private var subagentsExpanded = true
+    @FocusState private var subagentsFocused: Bool
     @State private var contextPicking = false
     @State private var contextQuery = ""
     // Follow new messages only while the reader is at the end of the chat.
@@ -1959,7 +1983,7 @@ struct ChatView: View {
                             Text("\(store.children.count)")
                         }.font(.system(size: 10)).foregroundStyle(campMuted).frame(height: 26).contentShape(Rectangle())
                     }.padding(.horizontal, 16).accessibilityLabel("Subagents, \(store.children.count)")
-                        .accessibilityValue(subagentsExpanded ? "Expanded" : "Collapsed")
+                        .accessibilityValue(subagentsExpanded ? "Expanded" : "Collapsed").focused($subagentsFocused)
                     if subagentsExpanded {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 5) {
@@ -2123,6 +2147,13 @@ struct ChatView: View {
         .onChange(of: store.children.map(\.id)) { _, ids in
             if let child = pickedChild, !ids.contains(child.id) { pickedChild = nil }
         }
+        .onAppear(perform: showRequestedSubagents)
+        .onChange(of: store.revealSubagents) { _, reveal in if reveal { showRequestedSubagents() } }
+    }
+    // A card's Subagents control opens the chat on the subagent list.
+    private func showRequestedSubagents() {
+        guard store.revealSubagents else { return }
+        store.revealSubagents = false; subagentsExpanded = true; subagentsFocused = true
     }
     private func composerPrompt(_ s: CampSession) -> String {
         if store.chatRunning(s) { return "Steer this turn · ⌘↩ to steer, ⇧⌘↩ to queue" }

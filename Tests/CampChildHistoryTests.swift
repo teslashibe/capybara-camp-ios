@@ -143,6 +143,7 @@ actor ChildReadGate {
         store.selectedID=local.id;store.cloudChildReader={_ in first}
         store.loadChildren(local);await until{!store.childrenLoading}
         precondition(store.children.count==1 && store.children[0].id==first.children[0].id)
+        precondition(store.subagentCount(local)==1 && store.subagentCount(otherLocal)==0,"The board card's Subagents count missed the loaded list")
         store.selectedChildID=first.children[0].id
         let gate=ChildReadGate();store.cloudChildReader={_ in await gate.read()}
         store.loadChildren(local);await until{await gate.waiting()}
