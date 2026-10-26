@@ -177,9 +177,10 @@ struct PlanningCard: View {
     @State private var confirming: PlanningAction?
     var body: some View {
         if let plan = planning.ticket(id) {
-            CampTaskCard(store: store, session: plan.session) {
+            let status = plan.current.state == "ready" ? "Plan ready to review" : "\(plan.current.completedCount) of \(plan.current.workflow.turnLimit) · \(planningStateLabel(plan.current.state))"
+            CampTaskCard(store: store, session: plan.session, spokenStatus: status, open: { store.openPlan(plan.session) }) {
                 HStack {
-                    CampCardProvider(provider: "Planning")
+                    CampCardProvider(provider: "Planning").allowsHitTesting(false)
                     Spacer()
                     Menu {
                         Button("Open plan") { store.open(plan.session) }
@@ -204,14 +205,14 @@ struct PlanningCard: View {
                 HStack(spacing: 6) {
                     if plan.current.state == "running" { ProgressView().controlSize(.mini).frame(width: 12, height: 12) }
                     else { Image(systemName: plan.current.state == "ready" ? "checkmark" : "circle").font(.system(size: 8)) }
-                    Text(plan.current.state == "ready" ? "Plan ready to review" : "\(plan.current.completedCount) of \(plan.current.workflow.turnLimit) · \(planningStateLabel(plan.current.state))")
-                        .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
+                    Text(status).font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
                 }
             } actions: {
                 HStack {
                     Button { store.openPlan(plan.session, section: "History") } label: { Label("History", systemImage: "clock.arrow.circlepath").frame(minHeight: 28).contentShape(Rectangle()) }.buttonStyle(.plain)
                     Spacer(minLength: 4)
-                    CampCardOpenAction(title: "Open plan") { store.openPlan(plan.session) }.accessibilityLabel("Open \(plan.title)")
+                    // The card itself is the Open button for VoiceOver.
+                    CampCardOpenAction(title: "Open plan") { store.openPlan(plan.session) }.accessibilityHidden(true)
                 }
             }
             .planningConfirmation($confirming, running: plan.current.runningTurns, paused: plan.current.state == "paused",

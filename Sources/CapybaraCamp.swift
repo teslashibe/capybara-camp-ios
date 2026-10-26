@@ -1788,10 +1788,16 @@ struct SessionCard: View {
         guard let live else { return store.executionSession(session)?.executionLocation == "cloud" ? "Running in Cloud" : "Running in Camp" }
         return live.state == "running" ? "Running in \(live.owner)" : live.state == "idle" ? "Open in \(live.owner)" : "\(live.owner) · \(campStateLabel(live.state))"
     }
+    // The status row's words; the card's spoken status adds any queue.
+    var statusLine: String { running || live != nil ? statusText : store.stage(session).rawValue }
+    var spokenStatus: String {
+        let queued = store.queued(session).count
+        return queued == 0 ? statusLine : "\(statusLine), \(queued) queued"
+    }
     var body: some View {
-        CampTaskCard(store: store, session: session) {
+        CampTaskCard(store: store, session: session, spokenStatus: spokenStatus) {
             HStack {
-                CampCardProvider(provider: session.provider, label: session.displayProvider)
+                CampCardProvider(provider: session.provider, label: session.displayProvider).allowsHitTesting(false)
                 if session.isCloud && store.cloudSessions[session.id]?.shared == true { Image(systemName: "person.2").font(.system(size: 9)).foregroundStyle(campMuted).help("Shared Camp session") }
                 Spacer()
                 Menu {
@@ -1811,13 +1817,13 @@ struct SessionCard: View {
                 if running || live != nil {
                     HStack(spacing: 7) {
                         if waiting { Image(systemName: "hand.raised").frame(width: 12, height: 12) }
-                        else if running { ProgressView().controlSize(.mini).frame(width: 12, height: 12).accessibilityLabel("Session running") }
+                        else if running { ProgressView().controlSize(.mini).frame(width: 12, height: 12) }
                         else { Circle().fill(campGreen).frame(width: 5, height: 5) }
-                        Text(statusText).lineLimit(1)
+                        Text(statusLine).lineLimit(1)
                     }.foregroundStyle(campGreen).font(.system(size: 10))
                 } else {
                     Image(systemName: store.stage(session) == .done ? "checkmark" : "circle").font(.system(size: 7))
-                    Text(store.stage(session).rawValue)
+                    Text(statusLine)
                 }
                 Spacer(minLength: 0)
                 if !store.queued(session).isEmpty { Text("\(store.queued(session).count) queued").font(.system(size: 10)).foregroundStyle(campMuted) }
@@ -2241,9 +2247,10 @@ struct ModelSettingsMenu: View {
                     .accessibilityLabel("Model settings for \(title)")
                     .accessibilityValue("\(spokenSettings), current run")
             } else { settingsMenu }
+            // A plain line: on a board card a click on it opens the card.
             if !planningRow {
                 Text(tuningParts.joined(separator: " · "))
-                    .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
+                    .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1).allowsHitTesting(false)
             }
         }.help(([backend?.name ?? provider, displayedModel] + tuningParts).joined(separator: " · "))
     }

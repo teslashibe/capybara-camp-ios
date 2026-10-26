@@ -117,9 +117,11 @@ struct SharedPlanningCard: View {
         let id = session.sessionID, draft = planning.draft(id), ticket = planning.tickets.first { $0.id == id }
         let mode = draft?.input.workflow ?? ticket?.workflow ?? .comparison
         let shared = draft?.input.shared ?? ticket?.shared ?? false
-        CampTaskCard(store: store, session: session) {
+        let status = draft?.cancelRequested == true ? "Cancellation waiting to sync" : planning.pending(id) ? "Waiting to sync" : ticket?.implementation?.statusLabel ?? (ticket?.state == "ready" ? "Plan ready to review" : "\(ticket?.completed ?? 0) of \(mode.turnLimit) · \(planningStateLabel(ticket?.state ?? "draft"))")
+        let open = { store.openPlan(session, section: ticket?.implementation == nil ? "Plans" : "Implementation") }
+        CampTaskCard(store: store, session: session, spokenStatus: status, open: open) {
             HStack {
-                CampCardProvider(provider: ticket?.implementation?.provider ?? "Planning")
+                CampCardProvider(provider: ticket?.implementation?.provider ?? "Planning").allowsHitTesting(false)
                 Spacer()
                 Image(systemName: shared ? "person.2" : "lock").font(.system(size: 10)).foregroundStyle(campMuted).help(planPrivacyLabel(shared)).accessibilityLabel(planPrivacyLabel(shared))
                 Menu { Button("Open plan") { store.open(session) };ProjectAssignmentMenu(store:store,session:session) } label: { Image(systemName: "ellipsis").foregroundStyle(campMuted).frame(width: 28, height: 28) }
@@ -152,14 +154,14 @@ struct SharedPlanningCard: View {
             HStack(spacing: 6) {
                 if ticket?.stage == .progress || planning.pending(id) { ProgressView().controlSize(.mini).frame(width: 12, height: 12) }
                 else { Image(systemName: ticket?.state == "ready" ? "checkmark" : "circle").font(.system(size: 8)) }
-                Text(draft?.cancelRequested == true ? "Cancellation waiting to sync" : planning.pending(id) ? "Waiting to sync" : ticket?.implementation?.statusLabel ?? (ticket?.state == "ready" ? "Plan ready to review" : "\(ticket?.completed ?? 0) of \(mode.turnLimit) · \(planningStateLabel(ticket?.state ?? "draft"))"))
-                    .font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
+                Text(status).font(.system(size: 10)).foregroundStyle(campMuted).lineLimit(1)
             }
         } actions: {
             HStack {
                 Button { store.openPlan(session, section: "History") } label: { Label("History", systemImage: "clock.arrow.circlepath").frame(minHeight: 28).contentShape(Rectangle()) }.buttonStyle(.plain).disabled(draft != nil)
                 Spacer(minLength: 4)
-                CampCardOpenAction(title: ticket?.implementation == nil ? "Open plan" : "Open chat") { store.openPlan(session, section: ticket?.implementation == nil ? "Plans" : "Implementation") }
+                // The card itself is the Open button for VoiceOver.
+                CampCardOpenAction(title: ticket?.implementation == nil ? "Open plan" : "Open chat", action: open).accessibilityHidden(true)
             }
         }
     }

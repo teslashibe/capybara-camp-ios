@@ -124,42 +124,74 @@ import AppKit
 
 // All task types use the reference's six fixed slots. Long titles and a second
 // planning model must not move the status or actions into a neighboring card.
+// The card's surface is one Open button behind its content: the title, body and
+// empty space let clicks through to it (plain labels in the slots do the same
+// with allowsHitTesting(false)), while the menus and buttons in front keep
+// their own. VoiceOver reads it first, named by the title and status, and the
+// inner controls follow inside the card.
 struct CampTaskCard<Heading: View, Models: View, Status: View, Actions: View>: View {
     @ObservedObject var store: CampStore
     let session: CampSession
+    let spokenStatus: String
+    let open: () -> Void
     let heading: Heading
     let models: Models
     let status: Status
     let actions: Actions
-    init(store: CampStore, session: CampSession, @ViewBuilder heading: () -> Heading,
-         @ViewBuilder models: () -> Models, @ViewBuilder status: () -> Status,
-         @ViewBuilder actions: () -> Actions) {
-        self.store = store; self.session = session
+    @State private var hovered = false
+    init(store: CampStore, session: CampSession, spokenStatus: String, open: (() -> Void)? = nil,
+         @ViewBuilder heading: () -> Heading, @ViewBuilder models: () -> Models,
+         @ViewBuilder status: () -> Status, @ViewBuilder actions: () -> Actions) {
+        self.store = store; self.session = session; self.spokenStatus = spokenStatus
+        self.open = open ?? { store.open(session) }
         self.heading = heading(); self.models = models(); self.status = status(); self.actions = actions()
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             heading.frame(height: 28)
-            Button { store.open(session) } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(session.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
-                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .topLeading).frame(height: 32, alignment: .top)
-                    Label(store.projectSummary(session), systemImage: "folder").font(.system(size: 10)).foregroundStyle(campMuted)
-                        .lineLimit(1).frame(height: 13)
-                    // A provider profile's name is already on the card's provider row.
-                    HStack { Text(session.backend != nil && session.sourceLabel == session.displayProvider ? "" : session.sourceLabel).lineLimit(1); Spacer(minLength: 4)
-                        Text(Date(timeIntervalSince1970: session.updated), style: .relative).lineLimit(1)
-                    }.font(.system(size: 10)).foregroundStyle(campMuted).frame(height: 13)
-                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).frame(height: 67)
-            Rectangle().fill(Color(hex: 0xECECE7)).frame(height: 1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(session.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
+                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .topLeading).frame(height: 32, alignment: .top)
+                Label(store.projectSummary(session), systemImage: "folder").font(.system(size: 10)).foregroundStyle(campMuted)
+                    .lineLimit(1).frame(height: 13)
+                // A provider profile's name is already on the card's provider row.
+                HStack { Text(session.backend != nil && session.sourceLabel == session.displayProvider ? "" : session.sourceLabel).lineLimit(1); Spacer(minLength: 4)
+                    Text(Date(timeIntervalSince1970: session.updated), style: .relative).lineLimit(1)
+                }.font(.system(size: 10)).foregroundStyle(campMuted).frame(height: 13)
+            }.frame(maxWidth: .infinity, alignment: .leading).frame(height: 67)
+                .allowsHitTesting(false).accessibilityHidden(true)
+            Rectangle().fill(Color(hex: 0xECECE7)).frame(height: 1).allowsHitTesting(false)
             models.frame(maxWidth: .infinity, alignment: .leading).frame(height: 52)
             status.font(.system(size: 10)).foregroundStyle(campMuted).frame(maxWidth: .infinity, alignment: .leading).frame(height: 28)
+                .allowsHitTesting(false).accessibilityHidden(true)
             actions.font(.system(size: 10)).foregroundStyle(campMuted).frame(maxWidth: .infinity).frame(height: 28)
-                .overlay(alignment: .top) { Rectangle().fill(Color(hex: 0xF0F0EC)).frame(height: 1) }
+                .overlay(alignment: .top) { Rectangle().fill(Color(hex: 0xF0F0EC)).frame(height: 1).allowsHitTesting(false) }
         }.padding(14).frame(maxWidth: .infinity).frame(height: 264, alignment: .topLeading)
-            .background(.white).clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0xDEDFD8)))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .background { surface }
+            .onHover { inside in
+                guard inside != hovered else { return }
+                hovered = inside
+                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+            // Opening the card replaces the board before the pointer leaves it.
+            .onDisappear { if hovered { hovered = false; NSCursor.pop() } }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(session.title)
+    }
+    private var surface: some View {
+        Button(action: open) {
+            // A light lift under the pointer.
+            RoundedRectangle(cornerRadius: 10).fill(.white)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: hovered ? 0xC4C6BC : 0xDEDFD8)))
+                .shadow(color: campInk.opacity(hovered ? 0.14 : 0), radius: 2.5, y: 1.5)
+                .animation(.easeOut(duration: 0.12), value: hovered)
+        }.buttonStyle(.plain)
+            .campFocusable(cornerRadius: 10)
+            .onKeyPress(keys: [.space, .return]) { _ in open(); return .handled }
+            .accessibilityLabel("\(session.title), \(spokenStatus.replacingOccurrences(of: " · ", with: ", "))")
+            .accessibilityValue(store.projectSummary(session))
+            .accessibilitySortPriority(1)
     }
 }
 
