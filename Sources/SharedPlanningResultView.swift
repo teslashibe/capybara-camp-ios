@@ -58,6 +58,7 @@ struct SharedPlanningResultView: View {
                     ProviderBadge(provider: "Planning")
                     Text(result.version.workflow.title).font(.system(size: 12, weight: .medium))
                     Text("Version \(result.version.version)").foregroundStyle(campMuted)
+                    Text(planPrivacyLabel(result.shared == true)).foregroundStyle(campMuted)
                     Spacer()
                     if let maxVersion = result.activeVersion {
                         Menu { ForEach(Array(max(1, maxVersion-99)...maxVersion), id: \.self) { version in Button("Version \(version)") { store.sharedPlanning.open(result.id, version: version) } } } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 28, height: 28) }.menuStyle(.borderlessButton).fixedSize().help("Plan history")
@@ -65,7 +66,7 @@ struct SharedPlanningResultView: View {
                     if result.creatorUserId == store.cloud.scope?.userId {
                         Button {
                             store.restartSharedPlan(result)
-                        } label: { Image(systemName: "arrow.counterclockwise").frame(width: 28, height: 28) }.buttonStyle(.plain).help("Start over and keep history")
+                        } label: { Image(systemName: "arrow.counterclockwise").frame(width: 28, height: 28) }.buttonStyle(.plain).help("Start a new revision and keep history").accessibilityLabel("Start new revision")
                             .disabled(["running", "needs_review"].contains(store.sharedPlanning.tickets.first { $0.id == result.id }?.state ?? result.version.state) || store.sharedPlanning.pending(result.id))
                     }
                     Button { store.sharedPlanResult = nil; store.view = "Board" } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }

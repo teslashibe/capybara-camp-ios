@@ -1686,7 +1686,7 @@ struct RootView: View {
         if store.view == "Board" && store.filtersActive { return "\(store.filtered.count.formatted()) of \(store.visibleSessions.count.formatted()) sessions · Filtered" }
         if store.view == "Board" { return "\(store.filtered.count.formatted()) \(store.filtered.count == 1 ? "session" : "sessions") · Pick up where you left off" }
         if store.selectedChild != nil { return "Subagent of \(store.selected?.title ?? "")" }
-        guard store.sharedPlanResult == nil else { return "Planning · Shared Camp" }
+        if let plan = store.sharedPlanResult { return "Planning · " + planPrivacyLabel(plan.shared == true) }
         guard let selected = store.selected else { return "" }
         return "\(selected.displayProvider) · \(store.projectSummary(selected))"
     }
