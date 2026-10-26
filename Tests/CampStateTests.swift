@@ -162,7 +162,7 @@ private struct NoPromotionWork: CampPublishingTransport {
         precondition(ModelMenu(store: settingsCards, session: codex).settings.cardText == "High effort · Ultra Fast")
         let blankCard = ModelMenu(store: settingsCards, session: unknown).settings
         precondition(blankCard.cardText.isEmpty && blankCard.cardModel == "Model not recorded", "An unknown setting is left out, never shown as Default")
-        precondition(ModelMenu(store: settingsCards, session: unknown, expanded: true).settings.effortTitle == "Same as session")
+        precondition(ModelMenu(store: settingsCards, session: unknown, expanded: true).settings.effortTitle == "Session")
         let header = ModelMenu(store: settingsCards, session: claude, expanded: true).settings
         precondition(header.effortTitle == "Session · Max" && header.displayedModel == "Session · claude-opus-5-5")
         precondition(header.effortEntries[1].title == "Same as session · Max" && header.effortEntries[1].checked)

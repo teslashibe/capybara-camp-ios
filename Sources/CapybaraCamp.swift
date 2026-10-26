@@ -2005,7 +2005,7 @@ struct RootView: View {
                             // A model provider profile shows the Codex mark beside its own name.
                             if source.backend != nil { ProviderMark(provider: source.provider, size: 12, muted: true).padding(.top, 1) }
                             else { Circle().fill(source.provider == "Codex" ? campGreen : Color(hex: 0xBD815C)).frame(width: 6, height: 6).padding(.top, 5) }
-                            VStack(alignment: .leading, spacing: 3) { Text(source.label).lineLimit(1); Text("\(source.count.formatted()) sessions").font(.system(size: 10)).foregroundStyle(campMuted) }
+                            VStack(alignment: .leading, spacing: 3) { Text(source.label).lineLimit(1); Text("\(source.count.formatted()) \(source.count == 1 ? "session" : "sessions")").font(.system(size: 10)).foregroundStyle(campMuted) }
                         }
                             .frame(maxWidth: .infinity, alignment: .leading).padding(7).background(store.sourceFilter == source.id ? campGreen.opacity(0.10) : .clear).clipShape(RoundedRectangle(cornerRadius: 7))
                             .contentShape(Rectangle())
@@ -2745,7 +2745,7 @@ struct ModelSettingsMenu: View {
     // Short enough for the narrow Effort and Speed fields: "Session · High".
     private func inheritedTitle(_ value: String?) -> String {
         guard sessionSettings != nil else { return "Default" }
-        return value.map { "Session · \($0)" } ?? "Same as session"
+        return value.map { "Session · \($0)" } ?? "Session"
     }
     private func inheritedEntry(_ value: String?) -> String {
         guard sessionSettings != nil else { return "Default" }
@@ -2959,7 +2959,7 @@ struct SourcesView: View {
                 // Escape closes; Return stays with the Models forms and headers editor.
                 Spacer(); Button("Done") { store.sourceSheet = false }.keyboardShortcut(.cancelAction)
             }
-        }.padding(28).frame(width: 640, height: 640).background(campCream).foregroundStyle(campInk).tint(campGreen)
+        }.padding(28).frame(width: 780, height: 720).background(campCream).foregroundStyle(campInk).tint(campGreen)
     }
 }
 
