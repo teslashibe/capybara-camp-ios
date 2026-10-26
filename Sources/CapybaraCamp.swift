@@ -2857,8 +2857,8 @@ struct SourcesView: View {
     private var location: String { store.sourceTab }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack { Mascot(); VStack(alignment: .leading, spacing: 4) { Text("Bring your sessions to camp").font(.title2); Text(location == "Local" ? "Local folders only · Credentials stay with each CLI" : location == "Models" ? "Codex with other model providers · Keys stay in this Mac's Keychain" : location == "GitHub" ? "Your GitHub account and repository access" : location == "Defaults" ? "Where new plans run" : "Separate provider sign-ins on your Camp server").foregroundStyle(campMuted).font(.caption) } }
-            CampSegmentedControl(options: [("Local", "Local profiles"), ("Models", "Model providers"), ("Cloud", "Cloud accounts"), ("GitHub", "GitHub"), ("Defaults", "Defaults")], selection: $store.sourceTab).accessibilityLabel("Source location")
+            HStack { Mascot(); VStack(alignment: .leading, spacing: 4) { Text("Bring your sessions to camp").font(.title2); Text(location == "Local" ? "Local folders only · Credentials stay with each CLI" : location == "Accounts" ? "Keep long work going when an account hits its limit" : location == "Models" ? "Codex with other model providers · Keys stay in this Mac's Keychain" : location == "GitHub" ? "Your GitHub account and repository access" : location == "Defaults" ? "Where new plans run" : "Separate provider sign-ins on your Camp server").foregroundStyle(campMuted).font(.caption) } }
+            CampSegmentedControl(options: [("Local", "Local profiles"), ("Accounts", "Accounts"), ("Models", "Model providers"), ("Cloud", "Cloud accounts"), ("GitHub", "GitHub"), ("Defaults", "Defaults")], selection: $store.sourceTab).accessibilityLabel("Source location")
             ScrollView {
                 if location == "Local" {
                     VStack(alignment: .leading, spacing: 14) {
@@ -2866,7 +2866,8 @@ struct SourcesView: View {
                         Text("Add another account’s CODEX_HOME or CLAUDE_CONFIG_DIR folder. Cloud-only chats and unreadable macOS user folders are not imported. A saved chat’s author may differ from the account currently logged into that profile.").font(.system(size: 12)).foregroundStyle(campMuted)
                         if !store.sourceError.isEmpty { CampErrorText(store.sourceError, size: 12) }
                     }
-                } else if location == "Models" { ModelProvidersView(store: store) }
+                } else if location == "Accounts" { AutoContinueAccountsView(store: store) }
+                else if location == "Models" { ModelProvidersView(store: store) }
                 else if location == "Defaults" { ExecutionDefaultsEditor(store: store) }
                 else if location == "Cloud" { CampProviderAccountsView(cloud: store.cloud) }
                 else { CampGitConnectionsView(cloud: store.cloud) }

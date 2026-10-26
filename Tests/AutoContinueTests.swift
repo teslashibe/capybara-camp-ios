@@ -168,6 +168,12 @@ import Foundation
             precondition(next.id != item.id && next.attemptID != item.attemptID && UUID(uuidString: next.attemptID ?? "")?.uuidString.lowercased() == next.attemptID)
             precondition(next.model == "gpt" && next.effort == "high" && next.permissionRevision == "r" && next.state == "waiting" && next.sessionID == "s")
         }
+        // Account rows: plain labels, no raw states.
+        precondition(AutoContinueAccountsView.identity(nil) == "Not checked yet")
+        precondition(AutoContinueAccountsView.identity(account(a, "codex:one", at: now)) == "codex-one@example.com · Pro")
+        precondition(AutoContinueAccountsView.identity(account(d, nil, auth: "apiKey", at: now)) == "Uses an API key · Doesn't take part")
+        precondition(AutoContinueAccountsView.identity(account(d, nil, auth: "none", at: now)) == "Signed out")
+        precondition(AutoContinueAccountsView.windowName(UsageWindow(kind: "session", usedPercent: 1)) == "Session" && AutoContinueAccountsView.blockText(AccountBlock(kind: "weekly", resetsAt: nil), now: Date()) == "At its limit")
     }
     @MainActor static func continuation() async throws {
         testCase("continue on the next account", seconds: 60)
