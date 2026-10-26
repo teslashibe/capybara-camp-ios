@@ -24,11 +24,8 @@ profiles (API keys) never take part, because their models differ.
 
 ## Detecting a limit
 
-The helper turns provider signals into one event and the app decides what to do:
-
-```json
-{"type":"limit","provider":"Codex","kind":"session|weekly|model|credits|quota","resetsAt":1792908000,"message":"…","source":"error|result|rateLimits"}
-```
+The helper turns provider signals into one `limit` event and the app decides
+what to do. The exact contract is under [Limit event](#limit-event).
 
 Codex 0.163:
 
@@ -51,11 +48,16 @@ Claude Code 2.1.306:
 - Text fallback only when `is_error`, `api_error_status == 429`, the model is
   `<synthetic>` and the text starts with one of Claude's limit prefixes.
 - `rejected` with `isUsingOverage: true` means work continues on credits.
-- Camp removes `CLAUDE_CODE_RETRY_WATCHDOG` from provider launches, because it
-  makes Claude wait out the limit instead of failing.
+- Camp removes every `CLAUDE_CODE_RETRY_WATCHDOG*` variable from provider
+  launches, because the watchdog makes Claude wait out the limit instead of
+  failing.
 
 Never match the phrase in agent output or saved history. A limit inside a
 subagent is a hint, not a trigger.
+
+Every Camp turn sends Camp's attempt id with the prompt (`attemptID` on the
+conversation request), so after a move the helper can tell whether the prompt
+reached the transcript.
 
 ## Knowing which accounts are free
 
@@ -68,13 +70,18 @@ in, and the last usage it saw.
 - Claude: `claude --safe-mode auth status --json` and the non-secret
   `oauthAccount` fields for identity; the `get_usage` control request on an
   idle stream-json process for usage; live turns send `rate_limit_event`.
+  Without a live answer, the last limit the profile's own transcripts
+  recorded counts until its reset.
+
+The helper action `profile-usage` reads all of this in one call, with no model
+request.
 
 A profile counts as blocked while a limit it reported has a reset time in the
 future. Profiles on the same account as the limited one are skipped.
 
 ## Moving a session
 
-New helper action `session-move` with `{moveID, attemptID, from, to}`:
+The helper action `session-move` with `{moveID, attemptID, from, to}`:
 
 1. Take Camp's session lock on both sides and check that neither CLI owns the
    session (`assertAvailable`).
@@ -94,7 +101,10 @@ New helper action `session-move` with `{moveID, attemptID, from, to}`:
    output.
 
 The same thread or session id is kept. Resuming by path does not work for
-either CLI, so the copy is required.
+either CLI, so the copy is required. Nothing is written to either CLI's
+database: the destination Codex rebuilds its `threads` rows and spawn edges
+when it starts or resumes. Codex thread names live in `session_index.jsonl`
+and do not travel.
 
 ## Continuing the work
 
@@ -125,13 +135,233 @@ reset time passes.
 ## Encrypted history
 
 Codex sends earlier reasoning and compaction items with `encrypted_content`, and
-Claude sends thinking signatures. If the new account refuses them, Camp rewrites
-the moved copy without the encrypted reasoning items, keeps every message and
-tool record, and retries once. Compaction items are kept. This path needs a live
-check with two real accounts.
+Claude sends thinking signatures. If the new account refuses them, Camp calls
+`session-move` again with the same `moveID` and `"stripEncrypted": true`. The
+helper rewrites the moved copy from the fenced source without Codex `reasoning`
+items and Claude `thinking` and `redacted_thinking` blocks, keeps every
+message, tool record and compaction item, and drops whatever the refused resume
+appended. Camp then retries once.
+
+A Claude record left empty is dropped and its children are linked to its
+parent. A compressed Codex rollout is rewritten as plain JSONL. Work that
+continued on the new account after an earlier strip is never replaced.
+
+The mechanics are checked against codex 0.163 with a fake endpoint that refuses
+replayed reasoning: the retry continues from the shorter rollout with the
+earlier messages and no reasoning item. Whether a real second account refuses
+the first account's blobs at all still needs a live check.
+
+## Helper contracts
+
+This is the helper's side of the contract, as the JSON the app sends and
+reads. Ids are canonical lowercase UUIDs. Times are epoch seconds. The app
+must add `profile-usage` and `session-move` to the actions `Bridge.process`
+allows.
+
+### Attempt id
+
+The `conversation` request takes `"attemptID": "<uuid>"`. The helper sends it as
+Codex `turn/start.clientUserMessageId`, which Codex stores as
+`payload.item.client_id` of the user message's `item_completed` event, and as
+the Claude stream-json user `uuid`, which becomes the record `uuid`. Without it
+the helper makes up an id the app never sees. A malformed id fails with
+"Invalid attempt identity" before anything starts. Use a new id for every send,
+except when resending the original prompt after a move whose marker was absent.
+
+### Limit event
+
+A conversation emits at most one `limit` event per turn, before the `error`
+event that still ends the turn:
+
+```json
+{"type":"limit","provider":"Codex","kind":"session","resetsAt":1792983187,"message":"You’ve hit your usage limit. … try again at 7:53 PM.","source":"error"}
+```
+
+- `kind`: `session`, `weekly`, `model` (a model's own bucket), `credits`
+  (workspace credits, spend caps, Claude usage credits), `quota` (a Codex API key
+  out of quota), `plan` (the plan or seat does not include this use) or
+  `unknown`. Only `session`, `weekly` and `model` come with a reset.
+- `resetsAt`: from the structured fields first (Codex windows at 100%, Claude
+  `rate_limit_info.resetsAt`), then from the message text; `null` when neither
+  gives one. Text without a date is today, or tomorrow once that time passed.
+  Without a snapshot, a Codex reset more than six hours away counts as weekly.
+- `message`: the provider's own text, at most 1 KiB.
+- `source`: `error` for the Codex `error` notification and Claude's synthetic
+  error frame, `result` for a failed Codex `turn/completed` and Claude's
+  `result`.
+
+Claude's synthetic limit text never becomes a `text` reply.
+
+### Usage event
+
+Rate-limit meters arrive as `usage` events with `windows`. Token counts keep
+their own `usage` events with `inputTokens` and `outputTokens` and no `windows`.
+
+```json
+{"type":"usage","provider":"Codex","windows":[{"kind":"session","usedPercent":85,"windowMinutes":300,"resetsAt":1792983187},{"kind":"weekly","usedPercent":40,"windowMinutes":10080,"resetsAt":1793235187}],"blocked":false,"warning":false}
+```
+
+- Codex sends one after every model response, from
+  `account/rateLimits/updated` snapshots merged over the turn. Null windows
+  (model provider profiles) send nothing. Claude sends one per
+  `rate_limit_event`.
+- Window `kind`: `session` (up to 1440 minutes), `weekly`, `model` with a
+  `name`, or `unknown`. `usedPercent` runs from 0 and can pass 100; Claude's
+  fractions are converted. `windowMinutes` and `resetsAt` are left out when
+  unknown.
+- `blocked`: for Codex, a session or weekly window at 100% or a
+  `rateLimitReachedType`; for Claude, `status: "rejected"` without
+  `isUsingOverage`. `warning`: Claude's `allowed_warning`; always false for
+  Codex.
+
+Cloud runners and the shared streams of local work drop `limit` events and
+meter `usage` events: auto-continue is local, and cloud runners keep their own
+account rules.
+
+### profile-usage
+
+Request:
+
+```json
+{"profiles":[{"provider":"Codex","root":"/Users/me/.codex"},{"provider":"Claude","root":"/Users/me/.claude"}]}
+```
+
+One to 32 profiles, each a profile Camp discovered. Up to four probes run at
+once, and the action answers within 45 seconds.
+
+Response, in request order:
+
+```json
+{"profiles":[{"provider":"Codex","root":"/Users/me/.codex","sourceID":"Codex:/Users/me/.codex","signedIn":true,"auth":"chatgpt","accountKey":"codex:6c1e…","email":"me@example.com","plan":"pro","usageAllowed":true,"blocked":false,"resetsAt":null,"windows":[{"kind":"weekly","usedPercent":26,"windowMinutes":10080,"resetsAt":1793524241}],"usageSource":"live","checkedAt":1792975988}]}
+```
+
+- `auth`: `chatgpt`, `apiKey`, `provider` (a model provider profile, never
+  probed) or `none` for Codex; `claude.ai`, `apiKey` (any other login) or `none`
+  for Claude.
+- `accountKey`: equal keys mean the same account, so skip those profiles.
+  Codex `codex:<accountId>` (or `codex-email:<email>` when the usage read
+  failed); Claude `claude:<organizationUuid>:<accountUuid>` (or
+  `claude-email:<orgId>:<email>`). `null` when signed out or not a subscription.
+- `email` and `plan`: the provider's values, or `null`.
+- `usageAllowed`: Codex `ordinaryUsageAllowed`; `false` blocks the profile even
+  below 100%. `null` for Claude and when unknown.
+- `blocked` and `resetsAt`: blocked when a session or weekly window is at 100%
+  with a future reset, `usageAllowed` is false, or a Claude transcript recorded a
+  limit that has not reset. `resetsAt` is the latest of those resets, or `null`.
+  Claude's paid extra usage is not considered here; a live turn decides.
+- `windows`: as in the usage event. Claude `get_usage` reports percentages and
+  `model_scoped` buckets by display name.
+- `usageSource`: `live`, `transcript` or `none`.
+- `checkedAt`: when the probe finished; 0 when the profile was not probed.
+- `error`, only when a probe failed: "Camp doesn't know this profile", "Codex
+  couldn't start to check this account", "Codex couldn't read this account",
+  "Codex couldn't read this account's usage" (identity is still filled), "Claude
+  couldn't read this account" or "The usage check timed out".
+
+What runs, per profile:
+
+- Codex: the profile's own `codex app-server --stdio` with `initialize`,
+  `account/read {"refreshToken":false}` and
+  `account/rateLimits/read {"excludeResetCreditDetails":true}`.
+- Claude: `claude --safe-mode auth status --json`; `oauthAccount` from
+  `~/.claude.json` for the default profile or `<root>/.claude.json` for the
+  others (only `accountUuid`, `organizationUuid` and `emailAddress` are read);
+  then `get_usage` with `skip_behaviors` on `claude -p --input-format stream-json
+  --output-format stream-json --verbose --tools "" --strict-mcp-config
+  --safe-mode --no-session-persistence --setting-sources ""
+  --disable-slash-commands` in a private temporary folder. No user message is
+  written. When usage is unavailable, the helper uses the newest
+  `usage_limit_reached` record with a future reset in the 20 most recent
+  transcripts.
+
+No probe reads or returns a token.
+
+### session-move
+
+Request:
+
+```json
+{"moveID":"6f0c5e1a-…","attemptID":"2c9e6f1a-…","from":{"provider":"Codex","root":"/Users/me/.codex","sessionID":"01a175b4-…"},"to":{"root":"/Users/me/.codex-pipeline"},"stripEncrypted":false}
+```
+
+- `moveID`: required. Re-running with the same id is idempotent.
+- `attemptID`: optional. Without it both attempt flags are false.
+- `from` and `to`: two different profiles Camp discovered, of the same provider,
+  neither a model provider profile.
+- `stripEncrypted`: the encrypted history retry; it needs a move with the same
+  `moveID` first.
+- Unknown fields are refused.
+
+Response:
+
+```json
+{"moveID":"6f0c5e1a-…","provider":"Codex","sessionID":"01a175b4-…",
+ "from":{"id":"Codex:/Users/me/.codex:01a175b4-…","sourceID":"Codex:/Users/me/.codex","root":"/Users/me/.codex"},
+ "to":{"id":"Codex:/Users/me/.codex-pipeline:01a175b4-…","sourceID":"Codex:/Users/me/.codex-pipeline","root":"/Users/me/.codex-pipeline","path":"/Users/me/.codex-pipeline/sessions/2026/10/25/rollout-2026-10-25T17-55-25-01a175b4-….jsonl"},
+ "files":[{"path":"sessions/2026/10/25/rollout-2026-10-25T17-55-25-01a175b4-….jsonl","bytes":40682,"mode":"cloned"}],
+ "children":["01a175b4-c331-…"],"attemptRecorded":true,"attemptHadOutput":false,"strippedItems":0}
+```
+
+- `to.id` is the Camp session id to re-key to; `to.path` is the transcript the
+  destination CLI resumes.
+- `files[].path` is relative to both roots. `mode` is `cloned` (APFS clone),
+  `copied` (temporary file and rename), `unchanged` or `stripped`.
+- `children`: the Codex descendant threads copied with it; empty for Claude.
+- `attemptRecorded`: Codex has an `item_completed` event whose `client_id` is
+  the attempt id; Claude has a `user` record with that `uuid`.
+  `attemptHadOutput`: after it there is an assistant message or a tool record.
+  Reasoning, compaction and Claude's synthetic error records are not output.
+- `strippedItems`: how many reasoning items or thinking blocks the strip
+  removed.
+
+The file set and rules:
+
+- Codex: every `rollout-<time>-<thread>.jsonl` and
+  `rollout-<time>-<thread>_<rolloutId>.jsonl`, `.zst` included, under
+  `sessions/` and `archived_sessions/`, for the thread and every descendant in
+  the source's `thread_spawn_edges`. Codex's writer locks
+  (`thread-writer-locks/.coordination.lock`, then `<thread>.lock`) are held in
+  both homes for all of them while copying, and removed afterwards.
+- Claude: `projects/<slug>/<id>.jsonl` and everything in `projects/<slug>/<id>/`.
+- A transcript is written only when the destination is missing or holds a byte
+  prefix of the source. When the source is a prefix of the destination, the
+  destination already continued; that counts as `unchanged` only on a re-run of
+  the same move. A compressed rollout is compared by its content, and when the
+  destination has the plain twin, that is what gets extended. Other files (a
+  custom title, subagent descriptors) take the source's version.
+- Every file is checked before any is written, so a conflict changes nothing.
+  The source must end with a complete line and stay unchanged during the copy.
+- After the copy, the source's session lock holds `capybara-move-v1:<moveID>`.
+  A conversation or cloud transfer of that copy fails with "This session moved
+  to another account. Continue it there", and the transfer recovery list skips
+  it. Moving the session back clears the marker on the destination and fences
+  the other side.
+
+Errors the app may show:
+
+- "This session is already running or held for transfer in Capybara Camp"
+- "This session moved to another account. Continue it there"
+- "This local session is held for a cloud transfer and cannot start locally
+  until the transfer is reconciled"
+- "This session is open in Codex. Close it there before sending from Camp" and
+  "This session is open in Claude Code. Close it there before sending from Camp"
+- "This session or one of its subagents is open in Codex. Close it there before
+  moving it"
+- "The other account already has a different copy of this session. Camp kept
+  both and moved nothing"
+- "The session is still being written. Try again when its turn ends"
+- "The session changed while it was being moved. Try again"
+- "Camp couldn't find this session's history in its profile"
+- "Both profiles must be Camp profiles of the same provider. Model provider
+  profiles don't take part"
+- "Choose another profile to continue on"
+- "Move the session before retrying it without encrypted history"
+- "Invalid session move request"
 
 ## Not covered yet
 
 - Cloud runners keep their own account rules.
 - Live checks with two real accounts at their limits: the order of Claude's
   `rejected` usage frame, filled usage reads, and cross-account encrypted state.
+- A Codex thread's display name and Claude's `file-history/<id>/` rewind
+  checkpoints stay in the source profile.

@@ -112,3 +112,22 @@ now restores it to the original chat without overwriting another chat's draft;
 both the new regression and the repeated computer-use check passed. All fifteen
 native suites passed against the updated module. The test app then quit normally
 and its helper stopped.
+
+## Usage limits and session moves
+
+Conversations report a subscription usage limit as a `limit` event before the
+failed result, and forward the provider's rate-limit meter as `usage` events
+with `windows`. Each Camp turn sends its attempt id as the Codex
+`clientUserMessageId` or the Claude stream-json `uuid`. Provider launches drop
+Claude's `CLAUDE_CODE_RETRY_WATCHDOG*` variables, which would otherwise wait
+out a limit.
+
+Two actions support auto-continue. `profile-usage` reads each profile's
+signed-in account, account key and usage without a model request.
+`session-move` copies a session to another profile of the same provider, checks
+the prefix rule on every transcript first, and fences the source copy on its
+session lock. Both JSON contracts are in
+[auto-continue](auto-continue.md#helper-contracts). Go tests cover the
+detectors with the limit lab's captured frames, both probes with fixture CLIs,
+and moves between throwaway homes. A contract test resumes a moved thread with
+the installed Codex against a fake Responses endpoint.
