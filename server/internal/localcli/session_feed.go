@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -351,6 +352,23 @@ func (c *codexStore) check(ctx context.Context, source Source, force bool, rollo
 	rows.Close()
 	if err != nil {
 		return nil, err
+	}
+	if version != c.version {
+		// Codex can rewrite a recent thread's title or settings without
+		// moving its timestamp; fetch the threads touched in the last hour.
+		recent := float64(time.Now().Add(-time.Hour).UnixMilli())
+		if c.query.stamp == "updated_at" {
+			recent /= 1000
+		}
+		listed := map[string]bool{}
+		for _, id := range changed {
+			listed[id] = true
+		}
+		for id, stamp := range c.stamps {
+			if stamp.updated >= recent && !listed[id] {
+				changed = append(changed, id)
+			}
+		}
 	}
 	if len(rollouts) > 0 {
 		for id, s := range c.sessions {
@@ -1138,6 +1156,8 @@ func (a *App) SessionFeed(ctx context.Context, input io.ReadCloser, output io.Wr
 		return err
 	}
 	_ = f.saveCache()
+	// The snapshot's buffers are garbage now; return them before idling.
+	debug.FreeOSMemory()
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 64<<10), feedInputLimit)
 	for scanner.Scan() {
