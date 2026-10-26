@@ -373,7 +373,10 @@ What runs, per profile:
   --disable-slash-commands` in a private temporary folder. No user message is
   written. When usage is unavailable, the helper uses the newest
   `usage_limit_reached` record with a future reset in the 20 most recent
-  transcripts.
+  transcripts. Claude's records name no account, so a transcript a move
+  brought in still holds the old account's limit: the helper records when
+  each Claude copy arrived (`<support>/moved-copies`) and skips limit records
+  written before then.
 
 No probe reads or returns a token.
 

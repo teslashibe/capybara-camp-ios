@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -191,6 +194,11 @@ func (a *App) sessionMove(ctx context.Context, input io.Reader) (any, error) {
 			return nil, err
 		}
 	}
+	if provider == "Claude" {
+		if err := a.recordMovedCopy(toKey, in.MoveID); err != nil {
+			return nil, err
+		}
+	}
 	if err := locks.fenceMove(fromKey, in.MoveID); err != nil {
 		return nil, err
 	}
@@ -201,6 +209,46 @@ func (a *App) sessionMove(ctx context.Context, input io.Reader) (any, error) {
 	receipt.From = SessionMoveEnd{ID: fromKey, SourceID: provider + ":" + from, Root: from}
 	receipt.To = SessionMoveEnd{ID: toKey, SourceID: provider + ":" + to, Root: to, Path: filepath.Join(to, plan.mainTarget)}
 	return receipt, nil
+}
+
+// Claude's records name no account, so a transcript a move brought in still
+// holds the old account's limit records. The helper remembers when each copy
+// arrived, under <support>/moved-copies, and the usage fallback skips limit
+// records written before then. A re-run of the same move keeps the first time.
+func (a *App) movedCopyPath(key string) string {
+	digest := sha256.Sum256([]byte(key))
+	return filepath.Join(a.Config.Support, "moved-copies", hex.EncodeToString(digest[:]))
+}
+
+func (a *App) recordMovedCopy(key, moveID string) error {
+	path := a.movedCopyPath(key)
+	if data, err := os.ReadFile(path); err == nil && strings.HasPrefix(string(data), moveID+" ") {
+		return nil
+	}
+	err := writeAtomically(path, func(file *os.File) error {
+		_, err := file.WriteString(moveID + " " + strconv.FormatInt(time.Now().Unix(), 10) + "\n")
+		return err
+	})
+	if err != nil {
+		return errors.New("Camp couldn't record the moved session")
+	}
+	return nil
+}
+
+// movedCopyTime is when a move last brought this session in, or 0.
+func (a *App) movedCopyTime(key string) int64 {
+	file, err := os.Open(a.movedCopyPath(key))
+	if err != nil {
+		return 0
+	}
+	defer file.Close()
+	data, _ := io.ReadAll(io.LimitReader(file, 128))
+	fields := strings.Fields(string(data))
+	if len(fields) != 2 {
+		return 0
+	}
+	at, _ := strconv.ParseInt(fields[1], 10, 64)
+	return at
 }
 
 // moveFile is one logical file of the session. For a Codex rollout the plain

@@ -2,6 +2,7 @@ package localcli
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // runUsageCodexFixture is a Codex app-server that answers only the account
@@ -262,3 +265,40 @@ func TestProfileUsageReadsClaudeAccountsWithoutModelRequests(t *testing.T) {
 }
 
 func itoa(n int64) string { data, _ := json.Marshal(n); return string(data) }
+
+// A Claude session that hit .claude's limit moves to .claude-work, whose live
+// usage is unavailable. The old account's limit record inside the copy must
+// not block .claude-work; a limit .claude-work records later still does.
+func TestProfileUsageSkipsLimitsAMoveBroughtIn(t *testing.T) {
+	a, _ := usageFixture(t, "Claude")
+	for _, name := range []string{".claude", ".claude-work"} {
+		if err := os.MkdirAll(filepath.Join(a.Config.Home, name, "projects", "-work"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(a.Config.Home, ".claude-work", ".claude.json"), `{"oauthAccount":{"accountUuid":"account-b","organizationUuid":"org-.claude-work","emailAddress":"person@example.com"}}`)
+	id := "6f0c5e1a-0000-4000-8000-0000000000aa"
+	limit := func(at time.Time, resets int64) string {
+		return `{"type":"assistant","isApiErrorMessage":true,"apiError":"usage_limit_reached","timestamp":"` + at.UTC().Format(time.RFC3339Nano) + `","apiErrorParams":{"rate_limit_info":{"rateLimitType":"seven_day","resetsAt":` + itoa(resets) + `}},"message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your weekly limit"}]}}`
+	}
+	old := time.Now().Add(5 * 24 * time.Hour).Unix()
+	write(t, filepath.Join(a.Config.Home, ".claude", "projects", "-work", id+".jsonl"),
+		`{"type":"user","uuid":"`+moveAttempt+`","sessionId":"`+id+`","message":{"role":"user","content":"Write the notes"},"timestamp":"`+time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)+`"}`+"\n"+limit(time.Now().Add(-2*time.Second), old)+"\n")
+	a.isolated = true
+	request, _ := json.Marshal(map[string]any{"moveID": uuid.NewString(), "attemptID": moveAttempt, "from": map[string]any{"provider": "Claude", "root": filepath.Join(a.Config.Home, ".claude"), "sessionID": id}, "to": map[string]any{"root": filepath.Join(a.Config.Home, ".claude-work")}})
+	if _, err := a.Run(t.Context(), "session-move", bytes.NewReader(request)); err != nil {
+		t.Fatal(err)
+	}
+	a.isolated = false
+	work := runProfileUsage(t, a, map[string]string{"provider": "Claude", "root": filepath.Join(a.Config.Home, ".claude-work")})[".claude-work"]
+	if work.Blocked || work.UsageSource != "none" {
+		t.Fatalf("The old account's limit blocked the destination: %+v", work)
+	}
+	resets := time.Now().Add(3 * time.Hour).Unix()
+	copied := filepath.Join(a.Config.Home, ".claude-work", "projects", "-work", id+".jsonl")
+	write(t, copied, readText(t, copied)+limit(time.Now().Add(2*time.Second), resets)+"\n")
+	work = runProfileUsage(t, a, map[string]string{"provider": "Claude", "root": filepath.Join(a.Config.Home, ".claude-work")})[".claude-work"]
+	if !work.Blocked || work.ResetsAt == nil || *work.ResetsAt != resets || work.UsageSource != "transcript" {
+		t.Fatalf("The destination's own limit was missed: %+v", work)
+	}
+}

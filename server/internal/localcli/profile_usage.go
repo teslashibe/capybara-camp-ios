@@ -374,7 +374,8 @@ func claudeUsageWindows(limits map[string]any) []usageWindow {
 
 // claudeLastLimit finds the newest limit record in the profile's recent
 // transcripts whose reset is still ahead. It reads saved records only to learn
-// about this account, never to detect a new limit.
+// about this account, never to detect a new limit, and skips records a move
+// brought in from another account.
 func (a *App) claudeLastLimit(ctx context.Context, result *ProfileUsage) {
 	type transcript struct {
 		path    string
@@ -404,6 +405,7 @@ func (a *App) claudeLastLimit(ctx context.Context, result *ProfileUsage) {
 		if index == 20 || ctx.Err() != nil {
 			break
 		}
+		arrived := a.movedCopyTime("Claude:" + result.Root + ":" + strings.TrimSuffix(filepath.Base(file.path), ".jsonl"))
 		_ = tailLines(ctx, file.path, 256<<10, func(_ int, d map[string]any) error {
 			if d["isApiErrorMessage"] != true || str(d["apiError"]) != "usage_limit_reached" || d["isSidechain"] == true {
 				return nil
@@ -411,7 +413,7 @@ func (a *App) claudeLastLimit(ctx context.Context, result *ProfileUsage) {
 			info := object(object(d["apiErrorParams"])["rate_limit_info"])
 			at, _ := integer(info["resetsAt"])
 			written, err := time.Parse(time.RFC3339Nano, str(d["timestamp"]))
-			if at <= now || err != nil || written.Unix() < newest {
+			if at <= now || err != nil || written.Unix() < newest || written.Unix() <= arrived {
 				return nil
 			}
 			newest, resets, kind = written.Unix(), at, claudeLimitKinds[str(info["rateLimitType"])]
