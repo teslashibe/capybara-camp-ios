@@ -187,11 +187,33 @@ struct CampTaskCard<Heading: View, Models: View, Status: View, Actions: View>: V
                 .shadow(color: campInk.opacity(hovered ? 0.14 : 0), radius: 2.5, y: 1.5)
                 .animation(.easeOut(duration: 0.12), value: hovered)
         }.buttonStyle(.plain)
+            .modifier(CampCardDrag(store: store, session: session))
             .campFocusable(cornerRadius: 10)
             .onKeyPress(keys: [.space, .return]) { _ in open(); return .handled }
             .accessibilityLabel("\(session.title), \(spokenStatus.replacingOccurrences(of: " · ", with: ", "))")
             .accessibilityValue(store.projectSummary(session))
             .accessibilitySortPriority(1)
+    }
+}
+
+// A card whose column people choose can be dragged by its surface to another
+// column, which checks the same rules as the card's menus.
+private struct CampCardDrag: ViewModifier {
+    let store: CampStore
+    let session: CampSession
+    func body(content: Content) -> some View {
+        if store.canChooseStage(session) {
+            content.onDrag {
+                store.draggedCard = session
+                return NSItemProvider(object: (CampStore.cardDragPrefix + session.id) as NSString)
+            } preview: {
+                VStack(alignment: .leading, spacing: 6) {
+                    CampCardProvider(provider: session.provider, label: session.displayProvider)
+                    Text(session.title).font(.system(size: 13, weight: .medium)).foregroundStyle(campInk).lineLimit(2)
+                }.padding(12).frame(width: 220, alignment: .leading)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 10))
+            }
+        } else { content }
     }
 }
 

@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Darwin
+import UniformTypeIdentifiers
 
 struct CampSession: Codable, Identifiable, Equatable, Sendable {
     let id: String
@@ -135,6 +136,26 @@ enum Stage: String, CaseIterable, Codable {
     static let manual: [Stage] = [.ready, .done]
     var color: Color {
         switch self { case .ready: return Color(hex: 0x91856F); case .progress: return Color(hex: 0x62816B); case .attention: return Color(hex: 0xC18549); case .done: return Color(hex: 0x77969C) }
+    }
+}
+// Why a card can't move to a board column. The card's menus, the chat's
+// column menu and drag and drop all ask the same question.
+enum StageMoveBlock: Equatable {
+    case planning, current, running, automatic
+    // What a column says while a card it won't take is dragged over it.
+    var reason: String? {
+        switch self {
+        case .planning: return "Plans move as their planning runs"
+        case .current: return nil
+        case .running: return "Status updates automatically while a turn runs"
+        case .automatic: return "Sessions move here on their own"
+        }
+    }
+    static func check(from current: Stage, to stage: Stage, choosable: Bool, locked: Bool) -> StageMoveBlock? {
+        if !choosable { return .planning }
+        if stage == current { return .current }
+        if locked { return .running }
+        return Stage.manual.contains(stage) ? nil : .automatic
     }
 }
 private struct SessionStateSnapshot {
@@ -385,6 +406,8 @@ final class TranscriptWatch {
     private(set) var subagentCounts: [String: Int] = [:]
     // Set by a card's Subagents control so the chat opens on the subagent list.
     @Published var revealSubagents = false
+    // The card being dragged, so columns can say whether they take it before the drop.
+    var draggedCard: CampSession?
     private var childrenRequestID = UUID()
     private var childrenTask:Task<Void,Never>?
     private var observing = false
@@ -1029,6 +1052,26 @@ final class TranscriptWatch {
     func openSubagents(_ s: CampSession) { open(s); revealSubagents = true }
     // A running turn owns the card's column until it finishes.
     func canMoveStage(_ s: CampSession) -> Bool { !isBusy(s) }
+    // Plans still planning follow their steps; people choose every other card's column.
+    func canChooseStage(_ s: CampSession) -> Bool { !s.isSharedPlan && s.provider != "Planning" }
+    func stageMoveBlock(_ s: CampSession, to stage: Stage) -> StageMoveBlock? {
+        StageMoveBlock.check(from: self.stage(s), to: stage, choosable: canChooseStage(s), locked: !canMoveStage(s))
+    }
+    // A dragged card carries its ID as text. A drop checks it against the
+    // menus' rules again, since a turn may have started mid-drag, and text
+    // dragged in from elsewhere does nothing.
+    static let cardDragPrefix = "capybara-camp-card:"
+    @discardableResult func dropCard(_ payload: String, on stage: Stage) -> Bool {
+        draggedCard = nil
+        guard payload.hasPrefix(Self.cardDragPrefix) else { return false }
+        let id = String(payload.dropFirst(Self.cardDragPrefix.count))
+        guard let session = sessions.first(where: { $0.id == id }) else { return false }
+        if let block = stageMoveBlock(session, to: stage) {
+            if let reason = block.reason { showBanner(reason, tone: .info) }
+            return false
+        }
+        move(id, stage); return true
+    }
     func move(_ id: String, _ stage: Stage) {
         guard let session = sessions.first(where: { $0.id == id }), !isBusy(session) else { return }
         if session.isPlan { planning.moveImplementation(id, stage: stage); return }
@@ -1772,10 +1815,16 @@ struct BoardColumn: View {
     @ObservedObject var store: CampStore
     let stage: Stage
     @State private var count = 50
+    // A card dragged over this column: it lands here, or the column says why not.
+    @State private var drop: BoardDrop?
     var items: [CampSession] { store.boardSessions(stage) }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack { Circle().fill(stage.color).frame(width: 7, height: 7); Text(stage.rawValue).font(.system(size: 12, weight: .semibold)); Text(items.count.formatted()).font(.system(size: 10)).foregroundStyle(campMuted); Spacer() }.padding(.horizontal, 4)
+            if case .blocked(let reason) = drop {
+                Label(reason, systemImage: "lock").font(.system(size: 11)).foregroundStyle(campMuted)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+            }
             ScrollView {
                 LazyVStack(spacing: 10) {
                     ForEach(items.prefix(count)) { s in
@@ -1787,7 +1836,40 @@ struct BoardColumn: View {
                     if items.isEmpty && !store.filtered.isEmpty { VStack(spacing: 10) { Image(systemName: stage == .done ? "leaf" : "tray"); Text("Room for another capybara").font(.system(size: 11)) }.foregroundStyle(campMuted).padding(.vertical, 35).frame(maxWidth: .infinity) }
                 }.padding(2)
             }
-        }.padding(12).frame(width: 245).frame(maxHeight: .infinity).background(Color(hex: 0xEEEDE5).opacity(0.75)).clipShape(RoundedRectangle(cornerRadius: 14))
+        }.padding(12).frame(width: 245).frame(maxHeight: .infinity)
+            .background(drop == .accepted ? stage.color.opacity(0.14) : Color(hex: 0xEEEDE5).opacity(0.75)).clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay { if drop == .accepted { RoundedRectangle(cornerRadius: 14).strokeBorder(stage.color.opacity(0.8), lineWidth: 1.5).allowsHitTesting(false) } }
+            .onDrop(of: [.plainText], delegate: BoardColumnDrop(store: store, stage: stage, drop: $drop))
+    }
+}
+enum BoardDrop: Equatable { case accepted, blocked(String) }
+// While a card hovers, the column checks it against the menus' rules and shows
+// whether it will land; the drop itself goes through the same check.
+struct BoardColumnDrop: DropDelegate {
+    let store: CampStore
+    let stage: Stage
+    @Binding var drop: BoardDrop?
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.plainText]) }
+    func dropEntered(info: DropInfo) {
+        guard let card = store.draggedCard else { drop = nil; return }
+        if let block = store.stageMoveBlock(card, to: stage) { drop = block.reason.map(BoardDrop.blocked) } else { drop = .accepted }
+    }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        switch drop {
+        case .accepted: return DropProposal(operation: .move)
+        case .blocked: return DropProposal(operation: .forbidden)
+        case nil: return DropProposal(operation: .cancel)
+        }
+    }
+    func dropExited(info: DropInfo) { drop = nil }
+    func performDrop(info: DropInfo) -> Bool {
+        drop = nil
+        guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
+        _ = provider.loadObject(ofClass: NSString.self) { [store, stage] value, _ in
+            guard let payload = value as? String else { return }
+            Task { @MainActor in store.dropCard(payload, on: stage) }
+        }
+        return true
     }
 }
 struct SessionCard: View {
@@ -1886,19 +1968,24 @@ struct SessionCardMenu: View {
 }
 
 // Stage choices for a session's menus: Ready and Done, the current one checked,
-// and no moves while a turn runs.
+// and no moves while a turn runs. Board columns take dropped cards on the same rules.
 struct StageMoveItems: View {
     @ObservedObject var store: CampStore
     let session: CampSession
     var prefix = "Move to "
+    // The stages the menu offers, each enabled only when a drop there would move the card.
+    static func options(_ store: CampStore, _ session: CampSession) -> [(stage: Stage, enabled: Bool)] {
+        let current = store.stage(session), choosable = store.canChooseStage(session), locked = !store.canMoveStage(session)
+        return Stage.manual.map { ($0, StageMoveBlock.check(from: current, to: $0, choosable: choosable, locked: locked) == nil) }
+    }
     var body: some View {
-        let current = store.stage(session), locked = !store.canMoveStage(session)
-        ForEach(Stage.manual, id: \.self) { stage in
-            Button { store.move(session.id, stage) } label: {
-                if stage == current { Label(prefix + stage.rawValue, systemImage: "checkmark") } else { Text(prefix + stage.rawValue) }
-            }.disabled(locked || stage == current)
+        let current = store.stage(session)
+        ForEach(Self.options(store, session), id: \.stage) { option in
+            Button { store.move(session.id, option.stage) } label: {
+                if option.stage == current { Label(prefix + option.stage.rawValue, systemImage: "checkmark") } else { Text(prefix + option.stage.rawValue) }
+            }.disabled(!option.enabled)
         }
-        if locked { Text("Status updates automatically while a turn runs") }
+        if !store.canMoveStage(session) { Text(StageMoveBlock.running.reason ?? "") }
         else if !Stage.manual.contains(current) { Text("Now in \(current.rawValue)") }
     }
 }
