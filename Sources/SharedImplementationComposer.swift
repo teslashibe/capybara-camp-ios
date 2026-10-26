@@ -108,13 +108,11 @@ struct SharedImplementationComposer: View {
             if !error.isEmpty { CampErrorText(error, size: 11).textSelection(.enabled) }
             if !planning.error.isEmpty { CampErrorText(planning.error, size: 11) }
             if !cloud.error.isEmpty { CampErrorText(cloud.error, size: 11) }
-        }.onChange(of: draft) { _, value in
-            if let query = sessionMentionQuery(value), !contextPicking { contextQuery = query; contextPicking = true }
+        }.onChange(of: draft) { old, value in
+            if !contextPicking, sessionMentionTyped(from: old, to: value) { contextQuery = ""; contextPicking = true }
         }
     }
-    private func clearMention() {
-        if let at = draft.lastIndex(of: "@"), !draft[draft.index(after: at)...].contains(where: \.isWhitespace) { draft = String(draft[..<at]) }
-    }
+    private func clearMention() { draft = removingSessionMention(draft) }
     private func send(_ destination: CampSession) {
         guard !pending, let run, let plan = history.currentPlan, let scope = cloud.scope else { return }
         let selectedModel = model, selectedTuning = tuning
