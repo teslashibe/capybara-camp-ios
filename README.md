@@ -217,6 +217,21 @@ completions show a toast. Desktop notifications are opt-in; title previews and
 sounds are separately optional. See [permissions](docs/session-permissions.md)
 and [notifications](docs/notifications.md) for the exact behavior.
 
+### Usage limits
+
+When a Codex or Claude account hits its session or weekly limit during a Camp
+turn, Camp moves the session to the next signed-in account of the same provider
+and keeps going. The card keeps its place, the chat shows one line such as
+"Weekly limit on .codex until Oct 28, 5:53 PM. Continued on .codex-pipeline",
+and the inbox gets an info notice. Queued prompts, permissions and model
+choices follow the session. If every account is at its limit, the card moves to
+**Needs you** and its queue resumes on its own when the first account resets.
+
+Open **Manage sources → Accounts** to turn this off, drag the profiles into the
+order Camp should try, leave a profile out, and see each account's usage and
+reset times. Model provider profiles don't take part. See
+[auto-continue](docs/auto-continue.md) for the details.
+
 ## Shared Camps and cloud execution
 
 These features are in the V1 source and still require the live acceptance work
@@ -520,6 +535,7 @@ schema and removes it on exit. It must never point at production.
 | [Session permissions](docs/session-permissions.md) | Provider policies, queues and approval changes |
 | [Model providers](docs/model-providers.md) | Venice AI, OpenRouter, Hugging Face and custom endpoint profiles, keys and the helper contract |
 | [Notifications](docs/notifications.md) | Toasts, inbox, desktop alerts and cross-device state |
+| [Auto-continue](docs/auto-continue.md) | Continuing on another local account at a usage limit |
 | [Cloud accounts](docs/cloud-accounts.md) | Account ownership, login and credential lifecycle |
 | [GitHub](docs/github.md) | GitHub App setup, repository authorization and checkouts |
 | [Execution locations](docs/execution-locations.md) | Run on Local/Cloud and transfer limits |

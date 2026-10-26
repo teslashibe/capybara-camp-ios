@@ -37,6 +37,11 @@ separately. Queued prompts retain their permission revision; a changed revision
 pauses the queue and requires review and requeueing. A plan implementation also
 records the selected permissions and fingerprint on each attempt.
 
+When a session continues on another account at a usage limit, its settings move
+with it under the same revision, approved again for the new profile and folder,
+so its queued prompts keep running. If Camp can't read the new profile's
+execution context, the session doesn't move and the turn stops as usual.
+
 Codex must acknowledge the selected policy in its thread response before Camp
 submits a prompt. Claude reports its effective mode through the initialized
 stream. Missing or different confirmation fails the turn instead of being

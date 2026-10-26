@@ -18,6 +18,14 @@ plan), its current usage and when it resets. The switch at the top reads
 "Keep going on another account when one hits its limit". Rows can be dragged
 to set the order, and a profile can be left out of auto-continue.
 
+The rows also have Move up and Move down buttons for the keyboard. A profile
+on the same account as one higher in the list says so ("Same account as
+.codex"), a blocked profile shows until when, and a signed-out or API-key
+profile can't be switched on. Meters show the newer of the last account check
+and the last live meter from one of Camp's turns. Check again reads every
+profile now. The order, the profiles left out, the limits Camp saw and the
+sessions waiting for a reset are kept in `<support>/auto-continue.json`.
+
 Only subscription profiles of the same provider take part: Codex ChatGPT
 profiles with each other, Claude profiles with each other. Model provider
 profiles (API keys) never take part, because their models differ.
@@ -79,6 +87,16 @@ request.
 A profile counts as blocked while a limit it reported has a reset time in the
 future. Profiles on the same account as the limited one are skipped.
 
+The app reads `profile-usage` once a provider has two or more local profiles,
+when the Accounts tab opens or Check again is pressed, and before a move when
+the last read is more than ten minutes old. Live `usage` meters and `limit`
+events from Camp's own turns update the same record. For each profile the
+newest of these decides: a session or weekly window at 100%, `blocked`,
+`usageAllowed: false` or a limit blocks it until its reset time, and a limit
+wins a tie. A model's own window doesn't block the account. A Claude read with
+`usageSource: "none"` doesn't clear a limit Camp saw. Profiles with the same
+`accountKey` share their blocks, and a profile Camp hasn't read yet is tried.
+
 ## Moving a session
 
 The helper action `session-move` with `{moveID, attemptID, from, to}`:
@@ -132,6 +150,71 @@ If no other account is free, the card goes to Needs you with "Every Codex accoun
 is at its limit. The first one resets at 5:53 PM", and the queue waits until a
 reset time passes.
 
+### How the app runs it
+
+Camp's own chat turns take part: a prompt sent from the chat or its queue in a
+local session on a subscription profile. Plans and their implementations,
+model provider profiles, sessions shared with a Camp and teammates' requests
+keep the old behaviour, and so does every session while the switch is off. A
+profile left out in the Accounts tab is never chosen, and its own sessions stop
+at a limit as before.
+
+The next profile is the first one in the list of the same provider that is not
+left out, is signed in with a subscription (or hasn't been read yet), is not on
+the limited account and is not blocked. A profile running another Camp turn is
+passed over for a free one. When every candidate is busy, Camp moves to the
+first and parks the continuation in the session's queue until that profile is
+free.
+
+When a turn ends with a `limit` event:
+
+1. The prompt becomes the session's first queued prompt in the `moving` state,
+   and the card stays in In progress as "Continuing on another account".
+2. Camp saves a planned move in `<support>/session-moves.json` with a new
+   `moveID` and the turn's `attemptID`.
+3. If the session has permissions, Camp reads the execution context for the new
+   profile and folder. The grant keeps its revision, so queued prompts still
+   match it.
+4. `session-move` copies and fences the session.
+5. Camp commits the move. Until the feed lists the copy, Camp shows a card for
+   the new key. The board column, model and effort choices, unsent context,
+   composer draft, permissions, queued prompts, a reset wait, the project and
+   notifications move to the new key, and the old copy leaves the board. An
+   open chat follows the session without reloading. Every step does nothing
+   when it already ran.
+6. The queued prompt becomes the prompt from the table above, and the queue runs
+   on the new profile.
+
+The divider sits just above the message Camp sent on the new account, found by
+its attempt id (`continuationID` in the move record). Claude uses that id as
+the message id. Codex keeps it as the message's `clientId`, which the
+`transcript` action returns as `clientID` once Codex has built the thread's
+history database. While the continuation waits in the queue, the divider is at
+the end of the chat.
+
+Each move adds an info notice, "Continued on .codex-pipeline", with the divider
+text as its detail. A successful move never sends the card to Needs you.
+
+When the session's own profile is already blocked at send time, the prompt
+waits as `moving` while Camp moves the session, and then goes out unchanged
+with its attempt id.
+
+When every account is blocked, the card goes to Needs you with an attention
+notice and the queue pauses with the prompt first. The message drops its second
+sentence when no reset time is known. A prompt the provider accepted waits as
+"Answer my last message" or "Continue where you stopped". When the first reset
+passes, Camp resumes the queue on its own, and it checks again after Check
+again and at launch. The prompt then runs on the profile that reset, or Camp
+moves first when a different profile is free.
+
+A move that fails stops the turn as it would without auto-continue: Needs you,
+the queue paused, the prompt marked for review (or still waiting when it was
+never sent), and the helper's message.
+
+After a quit or crash, the next launch runs a planned move again with its
+`moveID` and commits a moved one. Its queue stays paused, and a prompt that was
+moving waits for review.
+
 ## Encrypted history
 
 Codex sends earlier reasoning and compaction items with `encrypted_content`, and
@@ -141,6 +224,11 @@ helper rewrites the moved copy from the fenced source without Codex `reasoning`
 items and Claude `thinking` and `redacted_thinking` blocks, keeps every
 message, tool record and compaction item, and drops whatever the refused resume
 appended. Camp then retries once.
+
+The app treats a failed first turn on the new account as a refusal when its
+message mentions encrypted content (`encrypted_content`,
+`invalid_encrypted_content`) or a thinking signature. The retry sends the same
+prompt with the same attempt id.
 
 A Claude record left empty is dropped and its children are linked to its
 parent. A compressed Codex rollout is rewritten as plain JSONL. Work that
@@ -154,9 +242,8 @@ the first account's blobs at all still needs a live check.
 ## Helper contracts
 
 This is the helper's side of the contract, as the JSON the app sends and
-reads. Ids are canonical lowercase UUIDs. Times are epoch seconds. The app
-must add `profile-usage` and `session-move` to the actions `Bridge.process`
-allows.
+reads. Ids are canonical lowercase UUIDs. Times are epoch seconds.
+`Bridge.process` allows both `profile-usage` and `session-move`.
 
 ### Attempt id
 
@@ -167,6 +254,8 @@ the Claude stream-json user `uuid`, which becomes the record `uuid`. Without it
 the helper makes up an id the app never sees. A malformed id fails with
 "Invalid attempt identity" before anything starts. Use a new id for every send,
 except when resending the original prompt after a move whose marker was absent.
+The app sends one on every turn, chat, planning and new sessions included, and
+uses it as the prompt's message id in the chat.
 
 ### Limit event
 
@@ -361,6 +450,11 @@ Errors the app may show:
 ## Not covered yet
 
 - Cloud runners keep their own account rules.
+- The first turn of a New session, plans and their implementations, and shared
+  sessions stop at a limit as before.
+- A moved Codex thread shows its divider after a reload only once Codex has
+  built the thread's history database; reading the rollout alone gives no
+  `clientID`.
 - Live checks with two real accounts at their limits: the order of Claude's
   `rejected` usage frame, filled usage reads, and cross-account encrypted state.
 - A Codex thread's display name and Claude's `file-history/<id>/` rewind
