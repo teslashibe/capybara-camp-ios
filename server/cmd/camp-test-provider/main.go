@@ -257,6 +257,8 @@ func run(scenario string, args []string) error {
 				return emit(message{"type": "done"})
 			}
 		}
+	case "accounts":
+		return accounts(i, r, args)
 	case "unexpected-session-id":
 		_ = emit(message{"type": "session", "sessionID": "22222222-2222-4222-8222-222222222222"})
 		_ = emit(message{"type": "started"})
@@ -615,4 +617,77 @@ func sessionFeedEcho(i input, args []string) error {
 			return err
 		}
 	}
+}
+
+// accounts stands in for one subscription account per profile, named by the
+// profile folder. Arguments: a control folder and a request log. In the
+// folder, <profile>.limit holds the limit event a turn there ends with; its
+// "record" and "output" fields first write the attempt marker and some output
+// to the session's transcript, as the provider does. <profile>.refuse refuses
+// the moved history once, and while hold exists an answer waits.
+func accounts(i input, r message, args []string) error {
+	if len(args) != 2 {
+		return errors.New("Missing account fixture arguments")
+	}
+	if err := appendRecord(args[1], r); err != nil {
+		return err
+	}
+	session := object(r["session"])
+	profile, provider, attempt := filepath.Base(text(session["root"])), text(session["provider"]), text(r["attemptID"])
+	if err := require(attempt != "" && strings.ToLower(attempt) == attempt); err != nil {
+		return err
+	}
+	if err := emit(message{"type": "started"}); err != nil {
+		return err
+	}
+	if data, err := os.ReadFile(filepath.Join(args[0], profile+".limit")); err == nil {
+		var limit message
+		if json.Unmarshal(data, &limit) != nil {
+			return errors.New("Invalid fixture limit")
+		}
+		var lines []any
+		if limit["record"] == true {
+			if provider == "Codex" {
+				lines = append(lines,
+					message{"type": "response_item", "payload": message{"type": "message", "role": "user", "content": []any{message{"type": "input_text", "text": r["prompt"]}}}},
+					message{"type": "event_msg", "payload": message{"type": "item_completed", "item": message{"type": "UserMessage", "id": "item-" + attempt, "client_id": attempt}}})
+			} else {
+				lines = append(lines, message{"type": "user", "uuid": attempt, "message": message{"role": "user", "content": r["prompt"]}})
+			}
+		}
+		if limit["output"] == true {
+			if provider == "Codex" {
+				lines = append(lines, message{"type": "event_msg", "payload": message{"type": "agent_message", "message": "Partial answer"}})
+			} else {
+				lines = append(lines, message{"type": "assistant", "uuid": "output-" + attempt, "message": message{"role": "assistant", "content": []any{message{"type": "text", "text": "Partial answer"}}}})
+			}
+		}
+		for _, line := range lines {
+			if err := appendRecord(text(session["path"]), line); err != nil {
+				return err
+			}
+		}
+		delete(limit, "record")
+		delete(limit, "output")
+		limit["type"], limit["provider"] = "limit", provider
+		_ = emit(message{"type": "usage", "provider": provider, "windows": []any{message{"kind": limit["kind"], "usedPercent": 100, "resetsAt": limit["resetsAt"]}}, "blocked": true, "warning": false})
+		_ = emit(limit)
+		return emit(message{"type": "error", "message": text(limit["message"])})
+	}
+	refuse := filepath.Join(args[0], profile+".refuse")
+	if _, err := os.Stat(refuse); err == nil {
+		_ = os.Remove(refuse)
+		return emit(message{"type": "error", "message": "unexpected status 400 Bad Request: The encrypted content could not be verified."})
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(args[0], "hold")); err != nil {
+			break
+		}
+		if i.wait(10 * time.Millisecond) {
+			return nil
+		}
+	}
+	_ = emit(message{"type": "usage", "provider": provider, "windows": []any{message{"kind": "weekly", "usedPercent": 12, "windowMinutes": 10080}}, "blocked": false, "warning": false})
+	_ = emit(message{"type": "text", "text": "Answered on " + profile + ": " + text(r["prompt"])})
+	return emit(message{"type": "done"})
 }

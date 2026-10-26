@@ -240,7 +240,7 @@ enum Bridge {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Capybara Camp")
     }()
     static func process(_ action: String) throws -> Process {
-        guard ["discover", "scan", "transcript", "transcript-attachment", "export-page", "add-source", "children", "child-history-catalog", "child-export-page", "child-transcript-attachment", "activity", "permissions", "execution-context", "codex-activity-watch", "session-feed", "conversation", "transfer-source", "transfer-fences", "transfer-resolve", "transfer-changes", "transfer-capture", "transfer-review", "transfer-stage", "transfer-install", "transfer-checkout", "provider-profiles", "provider-save", "provider-check", "provider-models", "provider-remove"].contains(action) else {
+        guard ["discover", "scan", "transcript", "transcript-attachment", "export-page", "add-source", "children", "child-history-catalog", "child-export-page", "child-transcript-attachment", "activity", "permissions", "execution-context", "codex-activity-watch", "session-feed", "conversation", "transfer-source", "transfer-fences", "transfer-resolve", "transfer-changes", "transfer-capture", "transfer-review", "transfer-stage", "transfer-install", "transfer-checkout", "provider-profiles", "provider-save", "provider-check", "provider-models", "provider-remove", "profile-usage", "session-move"].contains(action) else {
             throw CampError.message("Unsupported local session action")
         }
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/camp-local")
@@ -1579,12 +1579,12 @@ final class TranscriptWatch {
         }
         guard activityFor(s) == nil else { banner = "Close this session in \(s.provider) before sending from Camp"; return false }
         do { try mentions.record(references) } catch { banner = error.localizedDescription; return false }
-        let attempt = UUID().uuidString
+        let attempt = UUID().uuidString.lowercased()
         let prior = history ?? (selectedID == s.id && !messages.isEmpty ? messages : execution.map { Array($0.messages.suffix(240)) } ?? [])
         if execution != nil && !planning.beginImplementation(s.id, attempt: attempt, prompt: prompt, model: model, tuning: tuning, permissions: permissions, permissionFingerprint: fingerprint) {
             banner = "Review the implementation before starting another turn"; return false
         }
-        let run = LocalConversation(session: s, history: prior, prompt: prompt, queueID: queuedID, references: references, promptID: execution == nil ? nil : attempt)
+        let run = LocalConversation(session: s, history: prior, prompt: prompt, queueID: queuedID, references: references, promptID: attempt)
         if execution != nil {
             run.sessionCreated = { [weak self, weak run] id in
                 guard let self else { return }
@@ -1651,7 +1651,7 @@ final class TranscriptWatch {
             try run.start(prompt: prompt, model: model, tuning: tuning, contexts: contexts,
                 mode: execution == nil && grant == nil ? .chat : .implementation, executionApproved: execution != nil || grant != nil,
                 newSession: execution.map { !$0.providerSessionCreated } ?? false,
-                executionContext: fingerprint, permissions: permissions, teammateRequest: !localTools, makeProcess: conversationProcess)
+                executionContext: fingerprint, permissions: permissions, teammateRequest: !localTools, attemptID: attempt, makeProcess: conversationProcess)
             // Only a composer send consumed this session's draft; queued, worker
             // and plan turns must not erase what the user is typing.
             let composerSend = queuedID == nil && completion == nil

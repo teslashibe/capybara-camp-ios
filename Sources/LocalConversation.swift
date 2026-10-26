@@ -47,6 +47,8 @@ struct ConversationResult: Sendable {
     let accepted: Bool
     var output = ""
     var usage = ConversationUsage()
+    // Set when the turn failed because the account reached a usage limit.
+    var limit: UsageLimit? = nil
 }
 
 // A single official CLI conversation. Its state is independent of the visible
@@ -69,6 +71,10 @@ struct ConversationResult: Sendable {
     private(set) var activity = ""
     private(set) var effectivePermissions = ""
     private(set) var reportedSettings = ReportedModelSettings()
+    // Camp's id for this send: the provider records it with the prompt, so a
+    // session move can tell whether the prompt reached the transcript.
+    private(set) var attemptID = ""
+    private(set) var limit: UsageLimit?
     var streamedMessage: Message {
         Message(id: "live", role: "assistant", text: text.isEmpty ? "Thinking…" : text,
                 model: reportedSettings.model, effort: reportedSettings.effort, speed: reportedSettings.speed)
@@ -79,6 +85,7 @@ struct ConversationResult: Sendable {
     var sessionCreated: ((String) -> Void)?
     var persistSession: ((String) async throws -> Void)?
     var forwardEvent: ((Data) async throws -> Void)?
+    var meterChanged: ((UsageMeter) -> Void)?
     private var process: Process?
     private var input: ConversationInput?
     private var pendingText: String?
@@ -101,7 +108,7 @@ struct ConversationResult: Sendable {
                contexts: [SessionContext] = [], mode: ConversationMode = .chat,
                executionApproved: Bool = false, newSession: Bool = false,
                executionContext: String = "", permissions: PermissionSettings? = nil,
-               restoredHistory: RestoredHistoryReference? = nil, teammateRequest: Bool = false,
+               restoredHistory: RestoredHistoryReference? = nil, teammateRequest: Bool = false, attemptID: String? = nil,
                makeProcess: () throws -> Process = { try Bridge.process("conversation") }) throws {
         guard process == nil, !finished, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               prompt.utf8.count <= 65536 else { throw CampError.message("Write a prompt under 64 KB") }
@@ -109,11 +116,14 @@ struct ConversationResult: Sendable {
         guard mode != .implementation || (executionApproved && executionContext.count == 64) else { throw CampError.message("Approve the implementation before enabling project tools") }
         guard permissions?.valid(for: session) ?? true else { throw CampError.message("Invalid provider permission settings") }
         if teammateRequest && session.backend != nil { throw CampError.message("This profile uses your own API key, so it doesn't run teammates' requests") }
+        let attempt = attemptID ?? UUID().uuidString.lowercased()
+        guard UUID(uuidString: attempt)?.uuidString.lowercased() == attempt else { throw CampError.message("Invalid attempt identity") }
+        self.attemptID = attempt
         // A provider profile's key travels only in this stdin line; the helper
         // hands it to a loopback proxy and never to Codex or a file.
         let providerKey = try ModelProviderKeys.key(for: session)
         let p = try makeProcess(), out = Pipe(), err = Pipe(), stdin = Pipe()
-        var object: [String: Any] = ["session": try JSONSerialization.jsonObject(with: JSONEncoder().encode(session)), "prompt": prompt, "model": model, "effort": tuning.effort, "speed": tuning.speed, "context": try JSONSerialization.jsonObject(with: JSONEncoder().encode(contexts)), "mode": mode.rawValue, "executionApproved": executionApproved, "newSession": newSession, "executionContext": executionContext]
+        var object: [String: Any] = ["session": try JSONSerialization.jsonObject(with: JSONEncoder().encode(session)), "prompt": prompt, "model": model, "effort": tuning.effort, "speed": tuning.speed, "context": try JSONSerialization.jsonObject(with: JSONEncoder().encode(contexts)), "mode": mode.rawValue, "executionApproved": executionApproved, "newSession": newSession, "executionContext": executionContext, "attemptID": attempt]
         if let providerKey { object["providerKey"] = providerKey; object["providerKeyAccount"] = session.backend?.keyAccount ?? "" }
         if teammateRequest { object["teammateRequest"] = true }
         if let permissions { object["permissions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(permissions)) }
@@ -167,6 +177,15 @@ struct ConversationResult: Sendable {
                             await self?.receiveSettings(value)
                             continue
                         }
+                        if type == "limit" {
+                            await self?.receiveLimit(try? JSONDecoder().decode(UsageLimit.self, from: line))
+                            continue
+                        }
+                        // Rate-limit meters carry windows; token counts don't.
+                        if type == "usage", value["windows"] != nil {
+                            if let meter = try? JSONDecoder().decode(UsageMeter.self, from: line) { await self?.receiveMeter(meter) }
+                            continue
+                        }
                         let usage = ConversationUsage(inputTokens: Self.tokenCount(value["inputTokens"]), outputTokens: Self.tokenCount(value["outputTokens"]))
                         await self?.receive(type, text: value["text"] as? String ?? value["message"] as? String ?? "", requestID: value["requestID"] as? String, usage: usage)
                     }
@@ -203,6 +222,15 @@ struct ConversationResult: Sendable {
         }
         reportedSettings = ReportedModelSettings(model: text("model"), effort: text("effort"), speed: text("speed"))
         changed?()
+    }
+    // At most one per turn, just before the error that ends it.
+    private func receiveLimit(_ value: UsageLimit?) {
+        guard !finished, limit == nil, let value, value.valid, value.provider == session.provider else { return }
+        limit = value
+    }
+    private func receiveMeter(_ meter: UsageMeter) {
+        guard !finished, meter.windows.count <= 16 else { return }
+        meterChanged?(meter)
     }
     private func receive(_ type: String, text value: String, requestID: String?, usage: ConversationUsage = ConversationUsage()) {
         guard !finished, terminal != "failed" else { return }
@@ -307,8 +335,8 @@ struct ConversationResult: Sendable {
         else if state == "cancelled" { message = "Stopped" }
         else { message = error.isEmpty ? "The CLI stopped before confirming the result. Check the transcript before retrying." : error }
         completed?(ConversationResult(state: state, message: message, accepted: accepted,
-            output: messages.filter { $0.role == "assistant" }.map(\.text).joined(separator: "\n\n"), usage: usage))
-        changed = nil; completed = nil; didAccept = nil; sessionCreated = nil; persistSession = nil; forwardEvent = nil
+            output: messages.filter { $0.role == "assistant" }.map(\.text).joined(separator: "\n\n"), usage: usage, limit: state == "failed" ? limit : nil))
+        changed = nil; completed = nil; didAccept = nil; sessionCreated = nil; persistSession = nil; forwardEvent = nil; meterChanged = nil
     }
     func stop() {
         guard !finished, !stopped else { return }; stopped = true

@@ -76,6 +76,36 @@ import Foundation
         precondition(responses[2].settingsDescription == nil, "Unknown response settings must not inherit the request or the preceding message")
         let restoredMessage = try JSONDecoder().decode(Message.self, from: JSONEncoder().encode(responses[0]))
         precondition(restoredMessage == responses[0], "Saving implementation history must retain response metadata")
+        // Every send carries Camp's attempt id, and a usage limit ends the turn
+        // as a failure that says which limit and when it resets.
+        result = nil
+        testCase("usage limit")
+        let control = root.appendingPathComponent("accounts"), trace = root.appendingPathComponent("accounts.jsonl")
+        try FileManager.default.createDirectory(at: control, withIntermediateDirectories: true)
+        try Data(#"{"kind":"weekly","resetsAt":1793235187,"message":"You’ve hit your usage limit.","source":"error"}"#.utf8).write(to: control.appendingPathComponent(root.lastPathComponent + ".limit"))
+        let limited = LocalConversation(session: a, history: [], prompt: "Write the notes", promptID: "1b0b8a59-2a9c-4c4b-9a43-5f6c0c3a7e21")
+        var meters: [UsageMeter] = []
+        limited.meterChanged = { meters.append($0) }
+        limited.completed = { result = $0 }
+        do { try limited.start(prompt: "Write the notes", model: "", tuning: ModelTuning(), attemptID: "1B0B8A59-2A9C-4C4B-9A43-5F6C0C3A7E21", makeProcess: { fixtureProcess("accounts", [control.path, trace.path]) }); preconditionFailure("An uppercase attempt id was sent") }
+        catch { precondition(error.localizedDescription == "Invalid attempt identity") }
+        try limited.start(prompt: "Write the notes", model: "", tuning: ModelTuning(), attemptID: "1b0b8a59-2a9c-4c4b-9a43-5f6c0c3a7e21", makeProcess: { fixtureProcess("accounts", [control.path, trace.path]) })
+        try await until { result != nil }
+        precondition(result?.state == "failed" && result?.message == "You’ve hit your usage limit.")
+        precondition(result?.limit == UsageLimit(provider: "Codex", kind: "weekly", resetsAt: 1793235187, message: "You’ve hit your usage limit.", source: "error"))
+        precondition(meters.count == 1 && meters[0].blocked && meters[0].windows.first?.usedPercent == 100)
+        precondition(!limited.messages.contains { $0.role == "assistant" }, "The limit text became a reply")
+        let sent = try JSONSerialization.jsonObject(with: Data(contentsOf: trace)) as! [String: Any]
+        precondition(sent["attemptID"] as? String == "1b0b8a59-2a9c-4c4b-9a43-5f6c0c3a7e21" && limited.attemptID == sent["attemptID"] as? String)
+        try FileManager.default.removeItem(at: control.appendingPathComponent(root.lastPathComponent + ".limit"))
+        result = nil
+        let fresh = LocalConversation(session: a, history: [], prompt: "Go on")
+        fresh.completed = { result = $0 }
+        try fresh.start(prompt: "Go on", model: "", tuning: ModelTuning(), makeProcess: { fixtureProcess("accounts", [control.path, trace.path]) })
+        try await until { result != nil }
+        precondition(result?.state == "completed" && result?.limit == nil)
+        precondition(UUID(uuidString: fresh.attemptID)?.uuidString.lowercased() == fresh.attemptID, "A turn without Camp's id must still send a canonical one")
+
         result = nil
         testCase("cancel")
         let cancel = LocalConversation(session: a, history: [], prompt: "cancel")
