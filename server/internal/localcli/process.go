@@ -28,6 +28,13 @@ func (a *App) runtimeEnvironment(s Session) []string {
 	for _, key := range []string{"OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL", "CODEX_HOME", "CLAUDE_CONFIG_DIR", providerTokenEnv} {
 		delete(env, key)
 	}
+	// Claude's unattended retry mode waits out a usage limit instead of
+	// failing, so the turn would hang and never report the limit.
+	for key := range env {
+		if strings.HasPrefix(key, "CLAUDE_CODE_RETRY_WATCHDOG") {
+			delete(env, key)
+		}
+	}
 	// Model-run commands can read Codex's own environment, so ambient provider
 	// keys never reach a provider profile's process, nor one whose profile was
 	// removed but whose config still names a provider key variable.

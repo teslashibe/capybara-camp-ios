@@ -77,7 +77,8 @@ func TestClaudeVersionsEffortAndSpeedStayConsistent(t *testing.T) {
 
 func TestRuntimeEnvironmentSeparatesProfilesAndAmbientCredentials(t *testing.T) {
 	a := fixture(t)
-	a.Config.Environment = []string{"PATH=/test/bin", "UNRELATED=kept", "OPENAI_API_KEY=fixture", "CODEX_API_KEY=fixture", "ANTHROPIC_API_KEY=fixture", "ANTHROPIC_AUTH_TOKEN=fixture", "CLAUDE_CODE_OAUTH_TOKEN=fixture", "CLAUDECODE=1", "CODEX_THREAD_ID=old", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE=old", "CLAUDE_CODE_EFFORT_LEVEL=max", "ANTHROPIC_MODEL=wrong", "ANTHROPIC_DEFAULT_MODEL=wrong", "CODEX_HOME=/old/codex", "CLAUDE_CONFIG_DIR=/old/claude"}
+	a.Config.Environment = []string{"PATH=/test/bin", "UNRELATED=kept", "OPENAI_API_KEY=fixture", "CODEX_API_KEY=fixture", "ANTHROPIC_API_KEY=fixture", "ANTHROPIC_AUTH_TOKEN=fixture", "CLAUDE_CODE_OAUTH_TOKEN=fixture", "CLAUDECODE=1", "CODEX_THREAD_ID=old", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE=old", "CLAUDE_CODE_EFFORT_LEVEL=max", "ANTHROPIC_MODEL=wrong", "ANTHROPIC_DEFAULT_MODEL=wrong", "CODEX_HOME=/old/codex", "CLAUDE_CONFIG_DIR=/old/claude",
+		"CLAUDE_CODE_RETRY_WATCHDOG=1", "CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS=1", "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS=1", "CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS=1"}
 	for _, provider := range []string{"Codex", "Claude"} {
 		env := map[string]string{}
 		for _, entry := range a.runtimeEnvironment(Session{Provider: provider, Root: "/new/profile"}) {
