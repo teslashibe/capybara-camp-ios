@@ -382,8 +382,20 @@ func TestSessionMoveWaitsForAnActiveCodexWriter(t *testing.T) {
 		t.Fatal("A busy writer still let the move copy files or keep its locks")
 	}
 	_ = syscall.Flock(int(held.Fd()), syscall.LOCK_UN)
-	if _, err := f.move(t, uuid.NewString(), f.from, f.to, "Codex", moveThread, nil); err != nil {
+	moveID := uuid.NewString()
+	if _, err := f.move(t, moveID, f.from, f.to, "Codex", moveThread, nil); err != nil {
 		t.Fatal(err)
+	}
+	// Camp's recovery re-runs the move after a crash. The source is fenced by
+	// then, so Codex opening the old copy doesn't stop it; another move does.
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if receipt, err := f.move(t, moveID, f.from, f.to, "Codex", moveThread, nil); err != nil || !receipt.AttemptRecorded || receipt.Files[0].Mode != "unchanged" {
+		t.Fatal("The re-run of a fenced move stopped at the old copy's writer", err, receipt)
+	}
+	if _, err := f.move(t, uuid.NewString(), f.from, f.to, "Codex", moveThread, nil); !errors.Is(err, errSessionMoved) {
+		t.Fatal("A new move took the fenced copy", err)
 	}
 }
 

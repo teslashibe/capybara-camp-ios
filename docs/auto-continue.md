@@ -423,6 +423,11 @@ The file set and rules:
   custom title, subagent descriptors) take the source's version.
 - Every file is checked before any is written, so a conflict changes nothing.
   The source must end with a complete line and stay unchanged during the copy.
+- On a re-run of the same move the source already carries its fence, because
+  the first run fenced it only after the copy. The helper then skips the
+  source's ownership check and doesn't wait for Codex's writer lock there, so
+  a CLI that opened the old copy doesn't stop Camp's recovery; the copy still
+  checks that the source ends with a whole line and doesn't change.
 - After the copy, the source's session lock holds `capybara-move-v1:<moveID>`.
   A conversation or cloud transfer of that copy fails with "This session moved
   to another account. Continue it there", and the transfer recovery list skips

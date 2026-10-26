@@ -146,21 +146,30 @@ func (a *App) sessionMove(ctx context.Context, input io.Reader) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A re-run finds the source fenced by this move: the first run copied it
+	// before fencing, and Camp never runs that copy again. A CLI that still
+	// has it open doesn't stop the move from finishing; the copy still checks
+	// that the source ends with a whole line and doesn't change.
 	if !a.isolated {
-		if err := a.assertAvailable(ctx, Session{Provider: provider, Root: from, SessionID: id, Path: plan.main}); err != nil {
-			return nil, err
+		if !rerun {
+			if err := a.assertAvailable(ctx, Session{Provider: provider, Root: from, SessionID: id, Path: plan.main}); err != nil {
+				return nil, err
+			}
 		}
 		if err := a.assertAvailable(ctx, Session{Provider: provider, Root: to, SessionID: id}); err != nil {
 			return nil, err
 		}
 	}
+	ids := append([]string{id}, plan.children...)
 	if provider == "Codex" {
 		// Codex's own writer fence: a running app-server or exec holds it
 		// for every thread it writes, and its rollout compressor checks it.
-		ids := append([]string{id}, plan.children...)
 		for _, home := range []string{from, to} {
 			writers, err := lockCodexWriters(ctx, home, ids)
 			if err != nil {
+				if home == from && rerun && errors.Is(err, errCodexWriterBusy) {
+					continue
+				}
 				return nil, err
 			}
 			defer writers.release()
