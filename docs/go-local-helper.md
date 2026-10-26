@@ -21,7 +21,11 @@ an unreleased development build, not a notarized V1 release.
 
 Claude status comes from the installed CLI's safe-mode `agents --json` response. Registry files alone never prove activity. Each probe uses its selected profile, discards inherited provider credentials and tuning, caps stdout at 2 MiB and stderr at 64 KiB, and has an eight-second timeout within a thirty-second activity request. Failures report status as unavailable without exposing raw provider errors. Cancellation and timeout stop only the process group created by that probe.
 
-Go regression tests live in `server/internal/localcli` and run through `test.sh`. They cover separate profiles, read-only databases, legacy stores, interrupted writes, existing transcript index migration, bounded export, sub-agent workflow state and cancellation. The cloud HTTP service retains its existing package boundaries; the local helper does not require a running cloud service or PostgreSQL.
+A status poll also lists the sub-agents of every busy parent and of the selected session. Each poll runs in a new helper process, so what it reads from sub-agent files persists in `activity-cache.json`: finished status, last model, workflow journals and terminal states, keyed by each file's modification time and size. Unchanged files are not read again. Changed files are read within a 64 MiB budget per poll and a two-second read deadline per parent, and a file left unread keeps its last facts until a later poll has room. A parent's scan stops after five seconds and keeps the sub-agents listed so far. Entries unused for a day expire.
+
+One slow parent or profile never fails the poll. The CLI's parent states always stand, and when the thirty-second deadline passes only the profiles the poll did not reach report a timeout. The app keeps a card's last confirmed state for 90 seconds after a failed check, then shows status unavailable; Camp never saves that as Needs you or reports it as a finished turn. A pending prompt from a sub-agent still shows its parent in Needs you, because Claude reports the whole process as waiting.
+
+Go regression tests live in `server/internal/localcli` and run through `test.sh`. They cover separate profiles, read-only databases, legacy stores, interrupted writes, existing transcript index migration, bounded export, sub-agent workflow state, status poll limits, the sub-agent cache and cancellation. The cloud HTTP service retains its existing package boundaries; the local helper does not require a running cloud service or PostgreSQL.
 
 ## October 21 validation
 
