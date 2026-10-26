@@ -21,6 +21,9 @@ build alone does not satisfy those gates.
   from the distributed app and website.
 - Complete the dependency/license audit and resolve the source license before
   presenting the repository as licensed open source.
+- After any Go dependency change, run `tools/third-party-notices.sh` and commit
+  the updated `THIRD_PARTY_NOTICES.md`. `tools/test-release.sh` fails while it
+  is out of date.
 
 ## Documentation and version
 

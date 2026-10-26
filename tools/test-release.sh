@@ -5,6 +5,20 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$ROOT/build"
 WORK="$(mktemp -d "$ROOT/build/.release-tests.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+# Every Go module linked into camp-local needs its licence text in the bundled
+# notices. This runs the real Go toolchain from the module cache, before the
+# fixture tools below shadow it on PATH.
+GOPROXY=off "$ROOT/tools/third-party-notices.sh" --check > "$WORK/notices.log"
+NOTICES_REPO="$WORK/notices"
+mkdir -p "$NOTICES_REPO/tools"
+cp "$ROOT/tools/third-party-notices.sh" "$NOTICES_REPO/tools/"
+ln -s "$ROOT/server" "$NOTICES_REPO/server"
+awk '/^### modernc\.org\/sqlite$/ { skip = 1; next } skip && /^(### |<!-- END)/ { skip = 0 } !skip' \
+  "$ROOT/THIRD_PARTY_NOTICES.md" > "$NOTICES_REPO/THIRD_PARTY_NOTICES.md"
+if GOPROXY=off "$NOTICES_REPO/tools/third-party-notices.sh" --check > "$WORK/notices-missing.log" 2>&1; then
+  echo "Expected failure: notices without modernc.org/sqlite" >&2; exit 1
+fi
+grep -q 'out of date' "$WORK/notices-missing.log"
 REPO="$WORK/repo"
 BIN="$WORK/bin"
 mkdir -p "$REPO/tools" "$REPO/docs" "$REPO/releases" "$BIN"
@@ -159,4 +173,4 @@ cp "$WORK/upload-backup.zip" "$UPLOAD"
 "$REPO/tools/package-release.sh" --development > "$WORK/development.log"
 [ -f "$REPO/dist/development-1.2.3/Capybara-Camp-1.2.3-macos-universal-DEVELOPMENT.zip" ]
 expect_failure "$REPO/tools/package-release.sh" --development
-echo 'PASS: release gates, all architecture checks, lost-submit recovery, artifact preservation and checksums (synthetic Apple tools)'
+echo 'PASS: third-party notices, release gates, all architecture checks, lost-submit recovery, artifact preservation and checksums (synthetic Apple tools)'
