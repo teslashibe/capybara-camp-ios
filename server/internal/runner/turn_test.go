@@ -202,6 +202,24 @@ func runtimeCredentials(provider string) (string, json.RawMessage) {
 	return subject, raw
 }
 
+// providerFixtureBin returns a PATH directory whose codex and claude run this
+// test binary as the synthetic provider.
+func providerFixtureBin(t *testing.T, provider, mode, record string) string {
+	t.Helper()
+	bin := privateTemp(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := "#!/bin/sh\nexec " + shellQuote(self) + " provider-fixture " + shellQuote(provider) + " " + shellQuote(mode) + " " + shellQuote(record) + " \"$@\"\n"
+	for _, name := range []string{"codex", "claude"} {
+		if err = os.WriteFile(filepath.Join(bin, name), []byte(wrapper), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return bin
+}
+
 func turnFixture(t *testing.T, provider, mode string, wraps ...func(http.Handler) http.Handler) (fixture, *camp.GitStore, camp.Workspace, string) {
 	t.Helper()
 	remote, sha, _ := gitFixtureServer(t, nil, nil)
@@ -215,21 +233,10 @@ func turnFixture(t *testing.T, provider, mode string, wraps ...func(http.Handler
 		purpose = "implementation"
 	}
 	f, g, _, workspace := workerWorkspaceIdentity(t, remote, sha, wrap, provider, subject, credentials, purpose)
-	bin := privateTemp(t)
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	record := filepath.Join(t.TempDir(), "calls")
-	wrapper := "#!/bin/sh\nexec " + shellQuote(self) + " provider-fixture " + shellQuote(provider) + " " + shellQuote(mode) + " " + shellQuote(record) + " \"$@\"\n"
-	for _, name := range []string{"codex", "claude"} {
-		if err = os.WriteFile(filepath.Join(bin, name), []byte(wrapper), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	f.worker.environment = []string{"PATH=" + bin}
+	f.worker.environment = []string{"PATH=" + providerFixtureBin(t, provider, mode, record)}
 	claim := uuid.NewString()
-	if _, err = g.ClaimRunnerWorkspace(t.Context(), f.grant.Token, workspace.ID, claim); err != nil {
+	if _, err := g.ClaimRunnerWorkspace(t.Context(), f.grant.Token, workspace.ID, claim); err != nil {
 		t.Fatal(err)
 	}
 	token, err := g.RunnerWorkspaceToken(t.Context(), f.grant.Token, workspace.ID, claim)
@@ -582,6 +589,44 @@ func TestRunnerKeepsAccountLimitEventsLocal(t *testing.T) {
 		if localOnlyEvent(event) {
 			t.Fatal("A turn event was dropped", event)
 		}
+	}
+}
+
+// The runner forwards the helper's session event to the turn stream, which
+// accepts the provider's id and nothing else. This runs without PostgreSQL, so
+// a helper change that would stop every new cloud turn fails a plain go test.
+func TestRunnerNewSessionEventFitsTheTurnStream(t *testing.T) {
+	for _, provider := range []string{"Codex", "Claude"} {
+		t.Run(provider, func(t *testing.T) {
+			home := privateTemp(t)
+			root, cwd, support := filepath.Join(home, "profile"), filepath.Join(home, "workspace"), filepath.Join(home, "support")
+			for _, dir := range []string{root, cwd, support} {
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bin := providerFixtureBin(t, provider, "complete", filepath.Join(t.TempDir(), "calls"))
+			app := localcli.NewIsolated(config.Local{Home: home, Support: support, Environment: localcli.IsolatedEnvironment([]string{"PATH=" + bin}, home, root, provider)})
+			input := localcli.ConversationRequest{Session: localcli.Session{Provider: provider, Root: root, CWD: cwd, SessionID: uuid.NewString()}, Prompt: "Hello cloud", NewSession: true}
+			var sessions []map[string]any
+			done := false
+			err := app.RunConversation(t.Context(), input, make(chan map[string]any), func(event map[string]any) error {
+				switch event["type"] {
+				case "session":
+					sessions = append(sessions, event)
+				case "done":
+					done = true
+				}
+				return nil
+			})
+			if err != nil || !done || len(sessions) != 1 {
+				t.Fatal("The new session turn did not complete", sessions, err)
+			}
+			id, _ := sessions[0]["sessionID"].(string)
+			if len(sessions[0]) != 2 || id == "" || strings.Contains(fmt.Sprint(sessions[0]), root) {
+				t.Fatal("The session event would be refused by the turn stream or name the runner's profile folder", sessions[0])
+			}
+		})
 	}
 }
 
