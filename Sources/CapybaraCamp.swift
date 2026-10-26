@@ -2042,10 +2042,10 @@ struct ChatView: View {
                         HStack(spacing: 10) {
                             Text(store.chatRunning(s) ? "Steer now or queue for after this turn" : s.isCloud ? (store.executionSession(s)?.executionLocation == "cloud" ? "Saved to Camp · Runs in Cloud with the selected account" : "Saved to Camp · Runs on the session owner's Mac after approval") : store.activityFor(s) != nil ? "Open in \(s.provider) · Camp queue waits until it is closed" : store.chatOnly(s) ? store.credentialSummary(s) : "\(store.credentialSummary(s)) · \(store.permissionSettings(s).summary)")
                                 .font(.system(size: 11)).foregroundStyle(campMuted).fixedSize(horizontal: false, vertical: true)
-                            // The helper takes prompts up to 64 KB; count down near the limit.
-                            let bytes = store.draft.utf8.count
-                            if bytes > 64 << 10 { CampErrorText("\(bytes >> 10) KB · Over the 64 KB limit", size: 11) }
-                            else if bytes > 56 << 10 { Text("\(bytes >> 10) of 64 KB").font(.system(size: 11)).foregroundStyle(campMuted) }
+                            if let size = chatPromptSize(store.draft) {
+                                if store.draft.utf8.count > chatPromptLimit { CampErrorText(size, size: 11) }
+                                else { Text(size).font(.system(size: 11)).foregroundStyle(campMuted) }
+                            }
                             Spacer(minLength: 8)
                             // Codex can't send Camp's context tools to a model provider yet.
                             if s.backend == nil {
@@ -2056,16 +2056,16 @@ struct ChatView: View {
                                     .popover(isPresented: $contextPicking) { SessionContextPicker(store: store, destination: s, query: contextQuery) { contextPicking = false } }
                             }
                             if store.chatRunning(s) || store.activityFor(s) != nil {
-                                Button("Queue") { store.enqueueDraft() }.disabled(store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).keyboardShortcut(.return, modifiers: [.command, .shift])
+                                Button("Queue") { store.enqueueDraft() }.disabled(!chatPromptReady(store.draft)).keyboardShortcut(.return, modifiers: [.command, .shift])
                             }
                             if store.chatRunning(s) {
                                 Button("Stop", role: .destructive) { store.stop() }
                                 Button(store.steering ? "Sending…" : "Steer") { followLatest = true; store.steerDraft() }.buttonStyle(.borderedProminent).tint(campGreen)
-                                    .disabled(!store.readyToSteer || store.steering || store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).keyboardShortcut(.return, modifiers: .command)
+                                    .disabled(!store.readyToSteer || store.steering || !chatPromptReady(store.draft)).keyboardShortcut(.return, modifiers: .command)
                                     .help(s.provider == "Codex" ? "Add input to the current turn" : "Interrupt the current response and send the new direction")
                             } else {
                                 Button { followLatest = true; store.send() } label: { Label("Send", systemImage: "arrow.up") }.buttonStyle(.borderedProminent).tint(campGreen)
-                                    .disabled(store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.loading || store.activityFor(s) != nil || store.preparingPrompts.contains(s.id)).keyboardShortcut(.return, modifiers: .command)
+                                    .disabled(!chatPromptReady(store.draft) || store.loading || store.activityFor(s) != nil || store.preparingPrompts.contains(s.id)).keyboardShortcut(.return, modifiers: .command)
                             }
                         }
                     }.padding(20)

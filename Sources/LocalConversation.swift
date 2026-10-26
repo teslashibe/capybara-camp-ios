@@ -355,3 +355,17 @@ final class ConversationInput: @unchecked Sendable {
     }
     func close() { lock.lock(); defer { lock.unlock() }; try? handle?.close(); handle = nil }
 }
+
+// The helper takes chat prompts up to 64 KB. The composer counts down near the
+// limit and only sends, steers or queues a prompt that fits.
+let chatPromptLimit = 64 << 10
+func chatPromptReady(_ text: String) -> Bool {
+    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.utf8.count <= chatPromptLimit
+}
+func chatPromptSize(_ text: String) -> String? {
+    let bytes = text.utf8.count
+    guard bytes > 56 << 10 else { return nil }
+    // Tenths of a KB, rounded up, so a prompt just over the limit never reads as 64 KB.
+    let size = (Double((bytes * 10 + 1023) / 1024) / 10).formatted(.number.precision(.fractionLength(1)))
+    return bytes > chatPromptLimit ? "\(size) KB · Over the 64 KB limit" : "\(size) of 64 KB"
+}

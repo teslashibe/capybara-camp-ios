@@ -9,6 +9,14 @@ import Foundation
         CampSession(id: id, sessionID: id, provider: provider, sourceID: id, sourceLabel: id, root: root, title: id, cwd: root, updated: 1, path: "", accountID: "", archived: false)
     }
     @MainActor static func main() async throws {
+        testCase("chat prompt limit")
+        precondition(chatPromptReady("Fix the build") && !chatPromptReady(" \n"))
+        precondition(chatPromptReady(String(repeating: "x", count: 65536)) && !chatPromptReady(String(repeating: "x", count: 65537)), "An over-limit prompt could be sent")
+        precondition(chatPromptSize(String(repeating: "x", count: 56 << 10)) == nil)
+        precondition(chatPromptSize(String(repeating: "x", count: 60 << 10)) == 60.0.formatted(.number.precision(.fractionLength(1))) + " of 64 KB")
+        precondition(chatPromptSize(String(repeating: "x", count: 65536)) == 64.0.formatted(.number.precision(.fractionLength(1))) + " of 64 KB")
+        precondition(chatPromptSize(String(repeating: "x", count: 66048)) == 64.5.formatted(.number.precision(.fractionLength(1))) + " KB · Over the 64 KB limit")
+        precondition(chatPromptSize(String(repeating: "x", count: 65537)) == 64.1.formatted(.number.precision(.fractionLength(1))) + " KB · Over the 64 KB limit", "A prompt just over the limit read as 64 KB")
         testCase("background navigation and queues")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
