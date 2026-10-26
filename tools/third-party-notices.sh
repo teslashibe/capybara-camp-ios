@@ -71,6 +71,7 @@ GO_REQUIRED="$(awk '$1 == "go" { print $2; exit }' "$ROOT/server/go.mod")"
 {
   printf '%s\n\n' "$BEGIN"
   printf '## Go code in the camp-local helper\n\n'
+  # shellcheck disable=SC2016 # Markdown backticks, printed as written.
   printf '%s\n' '`camp-local` is a statically linked Go program. It contains the Go standard' \
     'library and runtime, and every Go module that `go list -deps ./cmd/camp-local`' \
     'reports for darwin/arm64 and darwin/amd64. Each module'"'"'s license files follow' \
