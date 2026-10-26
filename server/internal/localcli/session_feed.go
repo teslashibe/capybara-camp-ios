@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -285,8 +286,10 @@ func (c *codexStore) rows(ctx context.Context, query codexQuery, statement strin
 }
 
 // check returns the ids whose rows changed. force skips the data_version
-// shortcut, for a rescan or a moved rollout file.
-func (c *codexStore) check(ctx context.Context, source Source, force bool) (map[string]bool, error) {
+// shortcut, for a rescan or a moved rollout file. The threads of rollouts
+// are fetched again too: a rollout can gain a settings event, and so a new
+// tier, without its row changing.
+func (c *codexStore) check(ctx context.Context, source Source, force bool, rollouts map[string]bool) (map[string]bool, error) {
 	file, err := statID(c.path)
 	if err != nil {
 		return nil, errCodexStoreMissing
@@ -309,7 +312,7 @@ func (c *codexStore) check(ctx context.Context, source Source, force bool) (map[
 	if err != nil {
 		return nil, err
 	}
-	if version == c.version && !force {
+	if version == c.version && !force && len(rollouts) == 0 {
 		return touched, nil
 	}
 	archived := "0"
@@ -349,6 +352,13 @@ func (c *codexStore) check(ctx context.Context, source Source, force bool) (map[
 	if err != nil {
 		return nil, err
 	}
+	if len(rollouts) > 0 {
+		for id, s := range c.sessions {
+			if rollouts[s.Path] && !slices.Contains(changed, id) {
+				changed = append(changed, id)
+			}
+		}
+	}
 	if seen < len(c.stamps) {
 		for id, stamp := range c.stamps {
 			if stamp.seen == c.compares {
@@ -376,7 +386,7 @@ func (c *codexStore) check(ctx context.Context, source Source, force bool) (map[
 			c.stamps[id] = codexStamp{number(d[c.query.stamp]), boolean(d["archived"]), c.compares}
 			_, shown := c.sessions[id]
 			if s, ok := codexRowSession(source, d); ok {
-				if number(d[c.query.stamp]) >= c.tierFloor {
+				if number(d[c.query.stamp]) >= c.tierFloor || rollouts[s.Path] {
 					s.Speed = c.tiers.read(ctx, s.Path)
 				}
 				c.sessions[id] = s
@@ -791,7 +801,7 @@ func (f *sessionFeed) discover(ctx context.Context, touched map[string]feedRef) 
 }
 
 // codex re-checks one Codex profile after its database or rollouts changed.
-func (f *sessionFeed) codex(ctx context.Context, source *feedSource, force bool, touched map[string]feedRef) {
+func (f *sessionFeed) codex(ctx context.Context, source *feedSource, force bool, touched map[string]feedRef, rollouts map[string]bool) {
 	if !source.settled() || source.codex == nil {
 		f.reread(ctx, source, touched)
 		if errors.Is(source.err, errCodexStoreMissing) {
@@ -799,7 +809,7 @@ func (f *sessionFeed) codex(ctx context.Context, source *feedSource, force bool,
 		}
 		return
 	}
-	ids, err := source.codex.check(ctx, source.source, force)
+	ids, err := source.codex.check(ctx, source.source, force, rollouts)
 	for id := range ids {
 		touch(touched, source, id)
 	}
@@ -957,35 +967,43 @@ func (f *sessionFeed) apply(ctx context.Context, input feedInput) (map[string]fe
 		switch {
 		case rescan[source] && source.codex != nil && source.settled():
 			// A Codex rescan compares every row; it does not re-read titles.
-			f.codex(ctx, source, true, touched)
+			f.codex(ctx, source, true, touched, nil)
 		case rescan[source]:
 			f.reread(ctx, source, touched)
 		case codex[source]:
-			f.codex(ctx, source, false, touched)
+			f.codex(ctx, source, false, touched, nil)
 		}
 	}
-	moved := map[*feedSource]bool{}
+	moved := map[*feedSource]map[string]bool{}
 	for _, path := range input.Paths {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		source, home := f.route(path)
 		switch {
-		case source != nil && (rescan[source] || moved[source]):
+		case source != nil && rescan[source]:
 		case source != nil && !source.settled():
 			// A profile that failed or changed format is read whole, once.
 			rescan[source] = true
 			f.reread(ctx, source, touched)
 		case source != nil && source.codex != nil:
-			// Archive moves and deletions also change rows; compare them all once.
+			// Archive moves and deletions also change rows; compare them all
+			// once, after every path is known.
 			if _, _, ok := codexRolloutOrder(source.source.Root, path); ok {
-				moved[source] = true
-				f.codex(ctx, source, true, touched)
+				if moved[source] == nil {
+					moved[source] = map[string]bool{}
+				}
+				moved[source][path] = true
 			}
 		case source != nil:
 			f.path(ctx, source, path, touched)
 		case home != "":
 			f.metadata(home, path, touched)
+		}
+	}
+	for _, source := range f.sources {
+		if paths := moved[source]; paths != nil && !rescan[source] {
+			f.codex(ctx, source, true, touched, paths)
 		}
 	}
 	if f.rediscover {

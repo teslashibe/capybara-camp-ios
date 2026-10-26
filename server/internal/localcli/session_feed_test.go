@@ -645,3 +645,76 @@ func replayFeed(t *testing.T, seed int64) {
 		requireScan(t, a, state)
 	}
 }
+
+// Codex and Claude Code append to their transcripts. A rollout that gains a
+// settings event changes the card's tier without its row changing, both
+// readers continue from the last whole line, and a rewrite is read in full.
+func TestSessionFeedFollowsAppendedSettings(t *testing.T) {
+	a := feedFixture(t)
+	codex := canonicalRoot(t, filepath.Join(a.Config.Home, ".codex"))
+	claude := canonicalRoot(t, filepath.Join(a.Config.Home, ".claude"))
+	db := codexWriter(t, codex)
+	rollout := filepath.Join(codex, "sessions", "one.jsonl")
+	write(t, rollout, codexSettings("sol", "xhigh", "default")+"\n"+codexTurnContext("sol", "xhigh")+"\n")
+	if _, err := db.Exec("INSERT INTO threads VALUES(?,?,?,?,?,?,?,?,?,?)", "one", "One", "/tmp", 1_793_000_000, 1_793_000_000_000, rollout, "cli", "account", 0, "sol"); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(claude, "projects", "p", "c.jsonl")
+	write(t, transcript, claudeLine("c", "Hello", "")+claudeReply(`"effort":"high",`)+"\n")
+	unsettled := filepath.Join(claude, "projects", "p", "u.jsonl")
+	write(t, unsettled, claudeReply("")+"\n")
+	f, state := startFeed(t, a)
+	codexID, claudeID, unsettledID := "Codex:"+codex+":one", "Claude:"+claude+":c", "Claude:"+claude+":u"
+	if state.sessions[codexID].Speed != "standard" || state.sessions[claudeID].Effort != "high" || state.sessions[unsettledID].Title != "Untitled session" {
+		t.Fatal("wrong first read", state.sessions)
+	}
+	size := func(path string) int64 {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+
+	appendFile(t, rollout, codexOutput+"\n"+codexSettings("sol", "xhigh", "fast")+"\n")
+	upserts, _ := step(t, f, state, feedInput{Paths: []string{rollout}})
+	if len(upserts) != 1 || upserts[0].Speed != "fast" || f.cache.tiers.seen[rollout].Read.End != size(rollout) {
+		t.Fatal("a tier written to the rollout was missed", upserts, f.cache.tiers.seen[rollout])
+	}
+	appendFile(t, rollout, codexOutput+"\n")
+	if upserts, _ := step(t, f, state, feedInput{Paths: []string{rollout}}); len(upserts) != 0 || f.cache.tiers.seen[rollout].Read.End != size(rollout) {
+		t.Fatal("lines without settings changed the tier", upserts)
+	}
+
+	appendFile(t, transcript, claudeMarker("ultra_effort_enter", false)+"\n"+claudeReply(`"perTurnEffort":"xhigh",`)+"\n")
+	upserts, _ = step(t, f, state, feedInput{Paths: []string{transcript}})
+	if len(upserts) != 1 || upserts[0].Effort != "xhigh" || !upserts[0].Ultracode || f.cache.claude[transcript].Read.End != size(transcript) {
+		t.Fatal("appended Claude settings were missed", upserts, f.cache.claude[transcript].Read)
+	}
+	// A newer reply without an effort keeps the earlier effort and Ultracode.
+	appendFile(t, transcript, claudeReply("")+"\n")
+	step(t, f, state, feedInput{Paths: []string{transcript}})
+	if s := state.sessions[claudeID]; s.Effort != "xhigh" || !s.Ultracode || s.Title != "Hello" {
+		t.Fatal("a reply without settings changed the card", s)
+	}
+	// A head that was not settled is read again in full.
+	appendFile(t, unsettled, claudeLine("u", "Later prompt", ""))
+	step(t, f, state, feedInput{Paths: []string{unsettled}})
+	if state.sessions[unsettledID].Title != "Later prompt" {
+		t.Fatal("an unsettled head was not read again", state.sessions[unsettledID])
+	}
+	requireScan(t, a, state)
+
+	// A rewrite in place, even a longer one, is not an append.
+	write(t, transcript, claudeLine("c", "Rewritten "+strings.Repeat("x", int(size(transcript))), "")+claudeReply(`"effort":"low",`)+"\n")
+	step(t, f, state, feedInput{Paths: []string{transcript}})
+	if s := state.sessions[claudeID]; s.Effort != "low" || s.Ultracode || !strings.HasPrefix(s.Title, "Rewritten") {
+		t.Fatal("a rewritten transcript kept its old reads", s)
+	}
+	write(t, rollout, codexSettings("sol", "xhigh", "priority")+"\n"+strings.Repeat(codexOutput+"\n", 4))
+	step(t, f, state, feedInput{Paths: []string{rollout}})
+	if state.sessions[codexID].Speed != observedSpeed("priority") {
+		t.Fatal("a rewritten rollout kept its old tier", state.sessions[codexID])
+	}
+	requireScan(t, a, state)
+}
