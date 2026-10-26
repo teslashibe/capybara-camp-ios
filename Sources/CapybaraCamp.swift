@@ -371,7 +371,7 @@ final class TranscriptWatch {
     @Published var sessions: [CampSession] = [] { didSet { filterRevision += 1; sessionsRevision += 1 } }
     @Published var sources: [CampSource] = []
     @Published var stages: [String: Stage] = [:] { didSet { filterRevision += 1 } }
-    @Published var selectedID: String?
+    @Published var selectedID: String? { didSet { if selectedID != oldValue { retryDeferredRemovals() } } }
     @Published var sourceFilter = "all"
     @Published var search = ""
     @Published var view = "Board"
@@ -385,7 +385,7 @@ final class TranscriptWatch {
     @Published var historyTotal = 0
     @Published var draft = ""
     @Published var preparingPrompts: Set<String> = []
-    @Published var conversations: [String: LocalConversation] = [:] { didSet { filterRevision += 1 } }
+    @Published var conversations: [String: LocalConversation] = [:] { didSet { filterRevision += 1; if conversations.count < oldValue.count { retryDeferredRemovals() } } }
     var liveText: String {
         if selected?.isCloud == true { return cloud.live.messages.last?.text ?? "" }
         return selected.flatMap { conversation($0)?.text } ?? ""
@@ -485,7 +485,17 @@ final class TranscriptWatch {
     private var feedApplied: ContinuousClock.Instant?
     private var feedMerging = false
     private var feedEpoch = 0
-    private var failedRoots: Set<String> = []
+    private var failedRoots: Set<String> = [] { didSet { if failedRoots != oldValue { retryDeferredRemovals() } } }
+    // Cards the feed removed while they were kept (open, running, moving or
+    // on a failed profile). The helper sends a removal once, so the store
+    // applies it again when the card is no longer kept.
+    private var deferredRemovals = Set<String>()
+    private func retryDeferredRemovals() {
+        let ids = deferredRemovals.subtracting(pendingFeed.upserts.keys)
+        guard !ids.isEmpty else { return }
+        pendingFeed.removed.formUnion(ids); pendingFeed.structural = true
+        scheduleFeedApply()
+    }
     private var sessionsRevision = 0
     private var sessionIndex: [String: Int] = [:]
     private var sessionIndexRevision = -1
@@ -1271,6 +1281,7 @@ final class TranscriptWatch {
         let previous = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let imported = result.sessions.map { item in previous[item.id].map { item.keepingSettings(of: $0) } ?? item }
         let updated = (imported + retained + sessions.filter(\.isCloud)).sorted { $0.updated > $1.updated }
+        deferredRemovals = Set(retained.filter { !$0.isPlan }.map(\.id))
         let indexChanged = sessions != updated || sources != result.sources
         if sessions != updated { sessions = updated }
         var updatedSources = result.sources
@@ -1378,6 +1389,7 @@ final class TranscriptWatch {
         guard epoch == feedEpoch else { return }
         // Another path changed the cards meanwhile; merge again on top of it.
         let result = revision == sessionsRevision ? merged : SessionFeedMerge.apply(batch, to: sessions, keep: keep, failedRoots: roots)
+        deferredRemovals.subtract(batch.upserts.keys); deferredRemovals.subtract(result.removed.map(\.id)); deferredRemovals.formUnion(result.kept)
         if result.changed { sessions = result.sessions }
         sessionIndex = result.index; sessionIndexRevision = sessionsRevision
         if let status = batch.status {

@@ -241,8 +241,11 @@ final class FakeEventSource: FileEventSource, @unchecked Sendable {
         store.applyFeed(SessionFeedDiff(seq: 30, removed: [a.id, b.id, c.id], status: failed))
         try await eventually("status not applied") { store.feedSettled && store.importError == "Fixture: unavailable" }
         precondition(Set(store.sessions.map(\.id)) == [a.id, b.id, c.id], "Removal dropped a retained card")
+        // The helper sends a removal once: the store applies it again once the
+        // card is no longer kept.
         store.selectedID = nil; store.conversations.removeValue(forKey: b.id)
-        store.applyFeed(SessionFeedDiff(seq: 31, removed: [a.id, b.id, c.id], status: SessionFeedStatus(sources: [], errors: [], failedRoots: [], homes: [])))
+        try await eventually("a kept removal never applied") { store.feedSettled && Set(store.sessions.map(\.id)) == [c.id] }
+        store.applyFeed(SessionFeedDiff(seq: 31, status: SessionFeedStatus(sources: [], errors: [], failedRoots: [], homes: [])))
         try await eventually("removal not applied") { store.feedSettled && store.sessions.isEmpty && store.importError.isEmpty }
         // The saved index is written once, then at most every 30 s.
         let index = directory.appendingPathComponent("session-index.json")

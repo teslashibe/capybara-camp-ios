@@ -620,6 +620,9 @@ enum SessionFeedMerge {
         var removed: [CampSession]
         var added: Bool
         var changed: Bool
+        // Removals skipped because the card was kept; the store sends them
+        // again once it no longer is, since the helper never resends one.
+        var kept: [String] = []
     }
     static func newestFirst(_ a: CampSession, _ b: CampSession) -> Bool { a.updated != b.updated ? a.updated > b.updated : a.id < b.id }
     static func index(_ sessions: [CampSession]) -> [String: Int] {
@@ -630,11 +633,12 @@ enum SessionFeedMerge {
     // the same rule as a full import.
     static func apply(_ batch: SessionFeedBatch, to base: [CampSession], keep: Set<String>, failedRoots: Set<String>) -> Result {
         var next = base, positions = index(base)
-        var removed: [CampSession] = [], drop = Set<Int>(), reorder = false, added = false, changed = false
+        var removed: [CampSession] = [], kept: [String] = [], drop = Set<Int>(), reorder = false, added = false, changed = false
         for id in batch.removed {
             guard let position = positions[id] else { continue }
             let session = next[position]
-            guard !session.isCloud, !session.isPlan, !keep.contains(id), !failedRoots.contains(session.root) else { continue }
+            guard !session.isCloud, !session.isPlan else { continue }
+            guard !keep.contains(id), !failedRoots.contains(session.root) else { kept.append(id); continue }
             drop.insert(position); removed.append(session)
         }
         for session in batch.upserts.values {
@@ -652,6 +656,6 @@ enum SessionFeedMerge {
         }
         if reorder { next.sort(by: newestFirst) }
         if reorder || !drop.isEmpty { positions = index(next) }
-        return Result(sessions: next, index: positions, removed: removed, added: added, changed: changed)
+        return Result(sessions: next, index: positions, removed: removed, added: added, changed: changed, kept: kept)
     }
 }
